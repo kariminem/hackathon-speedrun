@@ -110,11 +110,11 @@ During a call, two buttons are worth showing: **Whisper to agent** (a supervisor
 - **What they do:** they built their own AI model, Opal, that listens and speaks directly. Most voice bots
   chain three AIs: speech to text, a chat model, text to speech. [1]
 - **Who uses it:** insurers, contact centres and platforms. [2] Made in Germany, hosted in the EU, 27 languages. [1]
-- **Who they are:** founded by Paskal Paesler and Jan Brachthäuser. They raised €7.7M, announced on 1 October, led
+- **Who they are:** founded by Paskal Paesler and Jan Brachthäuser (CEO and CTO). They raised €7.7M, announced on 1 October, led
   by 42CAP. [2]
 - **What they spend it on:** training the model on **German street names, personal names and dialects**, faster
-  answers, better voices, and bigger sales and marketing teams. [2] The article does not mention developer
-  jobs, so ask. The first part is also a strong hint for your project.
+  answers, better voices, and bigger sales and marketing teams. [2] The first part is
+  a strong hint for your project.
 - **Where they are strong:** speed and price. Their site shows 440 ms until the AI starts speaking, against
   970 ms for OpenAI's GPT-Realtime-2.1. It costs 2 cents a minute right now. [1]
 - **Where they are behind:** the same page shows GPT-Realtime-2.1 ahead on handling interruptions (92.7%
@@ -130,13 +130,14 @@ During a call, two buttons are worth showing: **Whisper to agent** (a supervisor
 
 **Give them useful feedback.** These come from using the product, on 15 December:
 
-1. *Names:* the caller said "Sofia Klein" and the booking was saved as "Sophia Klein". They are working on
-   exactly this, so ask how.
+1. *Names:* the caller said "Sofia Klein" and the booking was saved as "Sophia Klein". The two sound the same, so
+   no AI can hear the difference. The agent should have asked for the spelling. Ask how they handle that.
 2. *A real bug, maybe:* `ConversationQuery` asks the model about the call. Asked for JSON, it wrote down its
    thinking, for up to 15 seconds, and never gave the answer (3 tries out of 3). Asked for plain lines, it answered in under a second.
    This repo uses plain lines because of that.
 3. *Pauses:* after a short pause in "Yes, the water is off. My customer number is...", the agent already
-   started talking. Can a developer tune that?
+   started talking. You can tune this: `stopDurationMs` in their SDK, 390 ms by default. Longer means fewer
+   interruptions but slower answers. Ask which value they use for callers who read out numbers.
 4. *Docs:* the homepage mentions WebRTC, but the docs say it is not available yet. [1][3]
 
 **And what was impressive:** it understood "einundfünfzigtausendvierhundert" as 51,400. When the caller
@@ -165,7 +166,7 @@ best. Do this five times. A well-behaved agent beats ten features.
 
 | Idea | Why it is good | Already in the repo |
 |---|---|---|
-| The agent gets a German name and address exactly right: it checks the street in a list and spells back what is unclear | It is the problem they are spending money on | No. One new tool and a short list of streets |
+| The agent gets a German name and address exactly right: code compares the street with a list, and the agent asks for the spelling if nothing or more than one street fits | It is the problem they are spending money on | No. One new tool and a short list of streets. Deepslate does not tell you how sure it is about a word, so your code must decide |
 | The agent does real work during the call, and you see it happen | Shows action, not just talk | Yes |
 | It notices a wrong number and asks again | A real problem on the phone | Yes, try the energy agent |
 | A supervisor whispers to the AI during the call | Easy to understand and nice to watch | Yes |
@@ -229,7 +230,17 @@ this with Claude Code.
 
 ## Turning it into a job
 
-- Tonight, check the Deepslate website and LinkedIn for open jobs, so you know which role to mention.
+- **Open jobs at Deepslate** on 15 December. [4] Read the one closest to you tonight.
+
+  | Job | Where | Pay | German |
+  |---|---|---|---|
+  | Backend Engineer (Kotlin, Spring Boot, Java, PostgreSQL, Kubernetes) | Remote or Berlin | €60–80K + equity | "Fluent" at the top, "nice to have" further down. Ask |
+  | Rust Engineer | Berlin and surrounding | €75–120K + equity | Required |
+  | Model Research Engineer (Python, PyTorch) | Remote or Berlin | €100–250K + equity | Nice to have |
+  | Social Media Manager, part-time or working student | Remote or Berlin | €17–25 an hour | Required |
+
+- No job fits? Say so openly: "I did not see a junior or working student role in engineering. Would you consider
+  one?" This is a small company, so asking in person is worth it.
 - Ask someone at Deepslate: "What would a new person on your team do in the first month?"
 - **Before you leave, tell the organisers, Weronika Rus and Melina Vanessa Mann, that you want to talk to
   Deepslate.** They make introductions when both sides are interested.
@@ -281,3 +292,4 @@ Read on 15 December 2026. Prices and numbers can change, so check them before yo
    Analysis as the source.
 2. [tech.eu: Deepslate raises €7.7M](https://tech.eu/2026/10/01/deepslate-secures-eur77m-for-its-european-voice-ai-platform/)
 3. [Deepslate docs: WebRTC](https://docs.deepslate.eu/webrtc.md), and [all docs](https://docs.deepslate.eu)
+4. [Deepslate jobs page](https://jobs.ashbyhq.com/deepslate)
