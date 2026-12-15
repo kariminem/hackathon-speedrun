@@ -1,0 +1,32 @@
+# Put the project's own Node first on PATH in your CURRENT shell (bash or zsh),
+# like `source venv/bin/activate`:
+#
+#   source scripts/activate      # then plain `npm`, `npx`, `node` use .node/
+#   deactivate_node              # undo
+#
+# Run ./setup.sh once first so .node/ exists.
+
+if [ -n "${BASH_SOURCE:-}" ]; then
+  _speedrun_file="${BASH_SOURCE[0]}"
+elif [ -n "${ZSH_VERSION:-}" ]; then
+  eval '_speedrun_file="${(%):-%x}"'
+else
+  _speedrun_file="scripts/activate"
+fi
+_speedrun_root="$(cd "$(dirname "$_speedrun_file")/.." && pwd)"
+
+if [ ! -x "$_speedrun_root/.node/bin/node" ]; then
+  echo "No project Node yet - run ./setup.sh first." >&2
+else
+  _SPEEDRUN_OLD_PATH="$PATH"
+  export PATH="$_speedrun_root/.node/bin:$PATH"
+  hash -r 2>/dev/null || true
+  deactivate_node() {
+    export PATH="$_SPEEDRUN_OLD_PATH"
+    unset _SPEEDRUN_OLD_PATH
+    unset -f deactivate_node
+    hash -r 2>/dev/null || true
+  }
+  echo "Using $(node -v) from $_speedrun_root/.node (run 'deactivate_node' to undo)"
+fi
+unset _speedrun_file _speedrun_root
