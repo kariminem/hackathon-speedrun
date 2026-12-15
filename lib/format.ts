@@ -8,7 +8,8 @@ export const fmtCurrency = (n: number) =>
       ? `€${Math.round(n / 1000)}k`
       : `€${fmtNumber(Math.round(n))}`;
 
-export const fmtDuration = (sec: number) => `${Math.floor(sec / 60)}m ${String(Math.round(sec % 60)).padStart(2, "0")}s`;
+export const fmtDuration = (sec: number) =>
+  `${Math.floor(sec / 60)}m ${String(Math.round(sec % 60)).padStart(2, "0")}s`;
 
 export const fmtMs = (ms: number) => (ms < 1000 ? `${Math.round(ms)} ms` : `${(ms / 1000).toFixed(1)} s`);
 

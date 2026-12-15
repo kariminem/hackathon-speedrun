@@ -46,14 +46,14 @@ fi
 chmod +x setup.sh run.sh scripts/*.sh 2>/dev/null || true
 
 if [ "${1:-}" != "--skip-verify" ]; then
-  say "→ Verifying: production build + smoke tests on every route…"
+  say "→ Verifying: production build, every route, and a full practice call…"
   npm run verify --silent
 fi
 
 say ""
 say "${_c_grn}Ready.${_c_off} Next steps:"
 say "  ./run.sh dev            → http://localhost:3000"
-say "  ./run.sh smoke --live   → test your real API keys (after editing .env.local)"
-say "  ./run.sh tunnel         → public HTTPS URL (phones, judges, mic access)"
+say "  ./run.sh deepslate:check → test your Deepslate key (after editing .env.local)"
+say "  ./run.sh tunnel         → public HTTPS link, so Deepslate can reach this app"
 say "  ./run.sh help           → everything else"
 say ""

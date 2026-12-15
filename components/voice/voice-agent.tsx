@@ -24,12 +24,13 @@ const LANGS = [
 ];
 
 const RECEPTIONIST =
-  "You are a friendly phone agent for a solar & heat-pump installer. Your replies are spoken aloud: " +
-  "max 2 short sentences, no markdown, no lists. Ask one question at a time to qualify the caller " +
-  "(name, city, what they want, roof/house details, callback time). Always reply in the caller's language.";
+  "You take damage reports on the claims line of an insurance company. Your replies are spoken aloud: " +
+  "max 2 short sentences, no markdown, no lists. Ask one question at a time (what happened, when, customer " +
+  "number, how high the damage is). Never promise that a claim is paid. Reply in the caller's language.";
 
 /**
- * Turn-based voice agent: talk -> transcript -> LLM -> spoken reply.
+ * The classic voice agent, for comparison: talk -> transcript -> text AI -> spoken reply.
+ * Three AIs wait for each other, and tone of voice is lost on the way. Deepslate does it in one step.
  * STT: server (/api/audio-transcribe) or the browser's Web Speech API (free, live captions).
  * TTS: /api/tts (OpenAI) with automatic fallback to browser speechSynthesis.
  */
@@ -89,7 +90,9 @@ export function VoiceAgent() {
       <Card>
         <CardHeader>
           <CardTitle className="text-base">Talk to the agent</CardTitle>
-          <CardDescription>Tap to talk, tap again to send. It answers out loud.</CardDescription>
+          <CardDescription>
+            Tap to talk, tap again to send. Notice the wait, and that you cannot interrupt.
+          </CardDescription>
         </CardHeader>
         <CardContent className="flex flex-col items-center gap-5">
           <MicButton
@@ -167,7 +170,7 @@ export function VoiceAgent() {
         <CardHeader>
           <CardTitle className="text-base">Conversation</CardTitle>
           <CardDescription>
-            Same /api/chat endpoint and hook as the Chat page, with a phone-agent system prompt.
+            Speech to text, then a text AI, then text to speech. Compare it with the Live call page.
           </CardDescription>
         </CardHeader>
         <CardContent className="max-h-[60svh] overflow-y-auto">
@@ -176,7 +179,7 @@ export function VoiceAgent() {
             status={chat.status}
             empty={
               <p className="text-muted-foreground py-16 text-center text-sm">
-                Say “Hi, I’m interested in solar panels for my house.”
+                Say “A pipe burst in my kitchen last night.”
               </p>
             }
           />

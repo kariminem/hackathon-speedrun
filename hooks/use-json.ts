@@ -5,7 +5,7 @@ import { useCallback, useEffect, useState } from "react";
 type State<T> = { key: string | null; data: T | null; error: string | null };
 
 /**
- * Tiny data-fetching hook: const { data, error, loading, reload } = useJson<T>("/api/mock-data").
+ * Tiny data-fetching hook: const { data, error, loading, reload } = useJson<T>("/api/calls").
  * Keeps the previous data while a new URL loads; `loading` is derived, not stored.
  */
 export function useJson<T>(url: string | null) {

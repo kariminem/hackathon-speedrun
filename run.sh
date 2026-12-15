@@ -3,9 +3,9 @@
 # Run anything with the project's own Node (like `venv/bin/python`).
 #
 #   ./run.sh                  same as ./run.sh dev
-#   ./run.sh dev              Next.js dev server on :3000
-#   ./run.sh build | start | verify | smoke | lint | typecheck | format | tunnel | ws:echo
-#   ./run.sh smoke --live     smoke-test real providers (uses your API keys)
+#   ./run.sh dev              the app on :3000 plus the Deepslate voice bridge
+#   ./run.sh deepslate:check  is my Deepslate account set up correctly?
+#   ./run.sh tunnel | smoke | verify | lint | typecheck | format
 #   ./run.sh npm install some-package
 #   ./run.sh npx shadcn@latest add accordion
 #   ./run.sh node -v
@@ -20,7 +20,7 @@ cmd="${1:-dev}"
 [ $# -gt 0 ] && shift
 
 if [ "$cmd" = "help" ] || [ "$cmd" = "-h" ] || [ "$cmd" = "--help" ]; then
-  sed -n '3,11p' "$0" | sed 's/^# \{0,1\}//'
+  sed -n '3,10p' "$0" | sed 's/^# \{0,1\}//'
   say ""
   say "npm scripts:"
   node -e 'const s=require("./package.json").scripts;for(const k in s)console.log("  "+k.padEnd(14)+s[k])'

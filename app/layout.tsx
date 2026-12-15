@@ -12,8 +12,8 @@ import "./globals.css";
 // Fonts ship inside the `geist` npm package - no network needed at build time.
 
 export const metadata: Metadata = {
-  title: "Speedrun · AI Energy & Voice Copilot",
-  description: "Hackathon boilerplate: Next.js + Claude/OpenAI + voice + agents.",
+  title: "Call Studio: voice agents on Deepslate",
+  description: "Live AI phone agents with tools, call summaries and a call log. Hackathon project.",
 };
 
 export const viewport: Viewport = {

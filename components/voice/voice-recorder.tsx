@@ -10,7 +10,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { blobToFile, useAudioRecorder } from "@/hooks/use-audio-recorder";
 import { postJson } from "@/hooks/use-json";
 import { fmtMs } from "@/lib/format";
-import type { CallSummary } from "@/lib/tasks";
+import type { CallAnalysis } from "@/lib/tasks";
 import { AudioBars, MicButton } from "./mic-button";
 
 export type TranscribeResult = { text: string; provider: string; model: string; ms: number; bytes: number };
@@ -39,7 +39,7 @@ export function VoiceRecorder({
 }) {
   const [result, setResult] = useState<TranscribeResult | null>(null);
   const [busy, setBusy] = useState(false);
-  const [summary, setSummary] = useState<CallSummary | null>(null);
+  const [summary, setSummary] = useState<CallAnalysis | null>(null);
   const [analyzing, setAnalyzing] = useState(false);
 
   const rec = useAudioRecorder({
@@ -62,7 +62,7 @@ export function VoiceRecorder({
     if (!result?.text) return;
     setAnalyzing(true);
     try {
-      const r = await postJson<{ data: CallSummary }>("/api/generate", { task: "call_summary", input: result.text });
+      const r = await postJson<{ data: CallAnalysis }>("/api/generate", { task: "call_summary", input: result.text });
       setSummary(r.data);
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Analysis failed");
@@ -76,7 +76,7 @@ export function VoiceRecorder({
       <Card>
         <CardHeader>
           <CardTitle className="text-base">Recorder</CardTitle>
-          <CardDescription>MediaRecorder + Web Audio level meter → /api/audio-transcribe</CardDescription>
+          <CardDescription>Record a call, get the text, then its topic, mood and to-dos.</CardDescription>
         </CardHeader>
         <CardContent className="flex flex-col items-center gap-5 py-4">
           <MicButton
@@ -150,14 +150,14 @@ export function VoiceRecorder({
           )}
           {result && (
             <Button size="sm" onClick={analyze} disabled={analyzing}>
-              <Sparkles /> {analyzing ? "Analyzing…" : "Analyze as call (structured JSON)"}
+              <Sparkles /> {analyzing ? "Analysing…" : "Analyse this call"}
             </Button>
           )}
           {summary && (
             <div className="bg-muted/30 space-y-2 rounded-lg border p-3 text-sm">
               <div className="flex flex-wrap gap-1.5">
-                <Badge>{summary.intent}</Badge>
-                <Badge variant="outline">{summary.sentiment}</Badge>
+                <Badge>{summary.topic}</Badge>
+                <Badge variant="outline">{summary.mood}</Badge>
                 <Badge variant="outline">lang: {summary.language}</Badge>
                 {summary.follow_up_required && <Badge variant="outline">follow-up</Badge>}
               </div>

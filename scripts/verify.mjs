@@ -3,9 +3,9 @@
  * One-shot "does everything work on this machine?" check:
  *   1. production build (unless --no-build and a build exists)
  *   2. start `next start` on a spare port
- *   3. run every smoke test against it
- *   4. shut the server down
- *   npm run verify            npm run verify -- --live    npm run verify -- --no-build
+ *   3. start the voice bridge in practice mode (never spends credit)
+ *   4. run every smoke test, then shut both down
+ *   ./run.sh verify           ./run.sh verify --no-build
  */
 import { spawn, spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
@@ -15,6 +15,8 @@ import { fileURLToPath } from "node:url";
 
 const args = process.argv.slice(2);
 const PORT = Number(process.env.VERIFY_PORT ?? 3123);
+// Real environment variables win over .env.local, so this keeps the check offline and free.
+const PRACTICE = args.includes("--live") ? {} : { AI_PROVIDER: "mock" };
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const require = createRequire(import.meta.url);
 const nextBin = require.resolve("next/dist/bin/next", { paths: [root] });
@@ -38,13 +40,21 @@ console.log(`\n▶ starting production server on :${PORT}`);
 const server = spawn(process.execPath, [nextBin, "start", "-p", String(PORT)], {
   cwd: root,
   stdio: ["ignore", "pipe", "pipe"],
-  env: { ...process.env, NEXT_TELEMETRY_DISABLED: "1" },
+  env: { ...process.env, ...PRACTICE, NEXT_TELEMETRY_DISABLED: "1" },
+});
+const BRIDGE_PORT = String(PORT + 1);
+const bridge = spawn(process.execPath, [path.join(root, "scripts/deepslate-bridge.mjs")], {
+  cwd: root,
+  stdio: ["ignore", "pipe", "pipe"],
+  env: { ...process.env, ...PRACTICE, BRIDGE_PORT, APP_URL: `http://localhost:${PORT}` },
 });
 let serverLog = "";
-server.stdout.on("data", (d) => (serverLog += d));
-server.stderr.on("data", (d) => (serverLog += d));
+for (const p of [server, bridge]) {
+  p.stdout.on("data", (d) => (serverLog += d));
+  p.stderr.on("data", (d) => (serverLog += d));
+}
 const stop = () => {
-  if (!server.killed) server.kill("SIGTERM");
+  for (const p of [server, bridge]) if (!p.killed) p.kill("SIGTERM");
 };
 process.on("SIGINT", () => {
   stop();
@@ -74,6 +84,7 @@ if (!up) {
 }
 
 process.env.BASE_URL = base;
+process.env.BRIDGE_URL = `ws://localhost:${BRIDGE_PORT}`;
 const { runSmoke } = await import("./smoke.mjs");
 const ok = await runSmoke();
 stop();

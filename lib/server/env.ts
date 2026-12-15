@@ -34,6 +34,12 @@ export function available(): Record<Provider, boolean> {
   return { anthropic: !!e.anthropicKey, openai: !!e.openaiKey, mock: true };
 }
 
+/** Server text-to-speech. OPENAI_TTS_MODEL=off for servers without it (Groq, Ollama): the browser voice is used. */
+export function ttsAvailable(): boolean {
+  const e = env();
+  return !!e.openaiKey && e.openaiTtsModel.toLowerCase() !== "off" && e.aiProvider !== "mock";
+}
+
 export class ProviderError extends Error {
   status = 400;
 }

@@ -2,13 +2,12 @@
   "name": "hackathon-speedrun",
   "version": "1.0.0",
   "private": true,
-  "description": "Hackathon boilerplate: Next.js 16 + Claude/OpenAI + Vercel AI SDK + voice + agents. Runs fully on mock data with no API keys.",
+  "description": "Live AI phone agents on Deepslate: voice bridge, tools, call summaries and a call log. Practice mode works with no keys.",
   "engines": {
     "node": ">=20.9.0"
   },
   "scripts": {
-    "dev": "next dev",
-    "dev:lan": "next dev -H 0.0.0.0",
+    "dev": "node scripts/dev.mjs",
     "build": "next build",
     "start": "next start",
     "lint": "eslint .",
@@ -20,8 +19,8 @@
     "smoke": "node scripts/smoke.mjs",
     "verify": "node scripts/verify.mjs",
     "tunnel": "bash scripts/tunnel.sh",
-    "ws:echo": "node scripts/ws-echo.mjs",
-    "deepslate": "node scripts/deepslate-bridge.mjs",
+    "deepslate:check": "node scripts/deepslate-check.mjs",
+    "deepslate:assistant": "node scripts/deepslate-assistant.mjs",
     "clean": "rm -rf .next node_modules/.cache"
   },
   "dependencies": {

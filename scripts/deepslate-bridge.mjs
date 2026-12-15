@@ -1,70 +1,68 @@
 #!/usr/bin/env node
 /**
- * Browser <-> Deepslate speech-to-speech bridge.
+ * Browser <-> Deepslate bridge. `./run.sh dev` starts it for you.
  *
- *   ./run.sh dev          # terminal 1 (also serves the tools at /api/tools)
- *   ./run.sh deepslate    # terminal 2 -> ws://localhost:8788
- *   Voice page -> Realtime tab -> protocol "Deepslate bridge" -> Connect
+ * Why it exists: Deepslate's live connection is for servers only (secret key + binary protobuf), and
+ * their docs say the browser version (WebRTC) is not available yet. The key stays here.
  *
- * Why a bridge: Deepslate's WebSocket is server-side only (Bearer header + protobuf frames),
- * and their docs list WebRTC as under construction. Keys stay here, never in the browser.
+ * Browser -> bridge
+ *   { type: "session.start", scenario }      first message
+ *   binary                                   microphone, PCM16 mono, 24 kHz
+ *   { type: "text", text }                   a typed caller message
+ *   { type: "whisper", text }                a human supervisor steers the agent mid-call
+ *   { type: "query", id, prompt?, instructions }   ask about the conversation without disturbing it
+ * Bridge -> browser
+ *   binary                                   the agent's voice, PCM16 mono, 24 kHz
+ *   ready | user_transcript | response_begin | assistant_text | response_end | interrupt |
+ *   tool_call | tool_result | details | query_result | error
  *
- * Browser side (simple on purpose):
- *   up    first message: JSON { type: "session.start", sampleRate, systemPrompt?, greet? }
- *         then binary PCM16 mono frames, or JSON { type: "text", text }
- *   down  binary PCM16 (only if a voice is configured), and JSON { type: ... }:
- *         ready | user_transcript | assistant_text | response_begin | response_end |
- *         interrupt | tool_call | tool_result | error
- *
- * With no DEEPSLATE_* keys it talks to scripts/lib/deepslate-mock.mjs instead.
+ * Without DEEPSLATE_* keys it talks to the practice server in scripts/lib/deepslate-mock.mjs.
  */
-import { DeepslateSession, elevenLabsConfigFromEnv, HostedTtsMode } from "@deepslate-labs/core";
+import { DeepslateSession, HostedTtsMode } from "@deepslate-labs/core";
 import { WebSocketServer } from "ws";
+import { APP_URL, env, forcedPractice, live, loadScenarios, missingKeys, pickVoice } from "./lib/deepslate-api.mjs";
 import { startDeepslateMock } from "./lib/deepslate-mock.mjs";
 
-try {
-  process.loadEnvFile(".env.local");
-} catch {
-  /* no .env.local: run on the mock */
-}
+// One rate in both directions. The SDK opens the session at 24 kHz when the greeting is sent before
+// the first microphone frame, so any other rate here would play the voice at the wrong speed.
+const SAMPLE_RATE = 24_000;
 
-const env = (k) => process.env[k]?.trim() || undefined;
 const PORT = Number(env("BRIDGE_PORT") ?? 8788);
-const APP_URL = (env("APP_URL") ?? "http://localhost:3000").replace(/\/$/, "");
 const EXTRA_ORIGINS = (env("BRIDGE_ALLOWED_ORIGINS") ?? "")
   .split(",")
   .map((s) => s.trim())
   .filter(Boolean);
 const log = (...a) => console.log("[deepslate]", ...a);
 
-const SYSTEM_PROMPT =
-  env("DEEPSLATE_SYSTEM_PROMPT") ??
-  "You are a friendly phone agent for a solar and heat-pump installer. Always reply in the caller's language. " +
-    "Keep replies to one or two short spoken sentences, with no lists or markdown. Ask one question at a time. " +
-    "Use size_pv_system for any solar numbers and never guess them. Save the lead with create_crm_lead once you " +
-    "know the caller's name or city and what they want.";
+const FORM_QUERY = "form";
+const FORM_PROMPT = "You fill in forms from phone calls. Answer at once, without explaining your thinking.";
 
-const REQUIRED = ["DEEPSLATE_API_KEY", "DEEPSLATE_VENDOR_ID", "DEEPSLATE_ORGANIZATION_ID"];
-const missing = REQUIRED.filter((k) => !env(k));
-const forceMock = env("AI_PROVIDER")?.toLowerCase() === "mock"; // the offline switch for the whole app
-const live = missing.length === 0 && !forceMock;
+/** Plain lines, not JSON: see SUMMARY_INSTRUCTIONS in lib/scenarios.ts for why. */
+const formInstructions = (fields, form) =>
+  `Fill in this form from the conversation so far. Answer with exactly these ${fields.length} lines and nothing else. ` +
+  "Only use what was said in the call or returned by a tool. Keep a value that is already filled in, unless it " +
+  "was corrected. Write values briefly, in the language of the caller, with digits and units instead of number words. " +
+  `Write ? for everything that is not known yet.\n${fields.map((f) => `${f.label}: ${form[f.key] ?? "?"}`).join("\n")}`;
 
-function ttsConfig() {
-  const voiceId = env("DEEPSLATE_VOICE_ID");
-  if (voiceId) return { provider: "hosted", voiceId, mode: HostedTtsMode.LOW_LATENCY };
-  if (env("ELEVENLABS_API_KEY") && env("ELEVENLABS_VOICE_ID")) return elevenLabsConfigFromEnv();
-  return undefined; // text only: the Voice page then reads replies with the browser voice
-}
-
-async function loadTools() {
-  try {
-    const res = await fetch(`${APP_URL}/api/tools`, { signal: AbortSignal.timeout(5000) });
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    return (await res.json()).tools;
-  } catch (err) {
-    log(`no tools: ${APP_URL}/api/tools is not reachable (${err.message}). Start ./run.sh dev first.`);
-    return [];
+function readForm(fields, text) {
+  const values = {};
+  for (const line of text.split("\n")) {
+    const at = line.indexOf(":");
+    const label = line.slice(0, at).replace(/[*-]/g, "").trim().toLowerCase();
+    const field = at > 0 && fields.find((f) => f.label.replace(/[*-]/g, "").toLowerCase() === label);
+    const value = line
+      .slice(at + 1)
+      .replace(/\*/g, "")
+      .trim();
+    if (
+      field &&
+      value &&
+      value.length < 160 &&
+      !/^(\?|-|none|unknown|n\/a|not (known|given|provided|yet|mentioned))/i.test(value)
+    )
+      values[field.key] = value;
   }
+  return values;
 }
 
 async function callTool(name, input) {
@@ -78,8 +76,7 @@ async function callTool(name, input) {
   return res.ok ? body.result : { error: body.error ?? `HTTP ${res.status}` };
 }
 
-// Local only, and only pages served from localhost may connect: otherwise any website you
-// have open could start a session on your Deepslate credit.
+// Only pages on this computer may connect. Otherwise any website you have open could spend your credit.
 function originAllowed(origin) {
   if (!origin) return true; // not a browser
   if (EXTRA_ORIGINS.includes(origin)) return true;
@@ -95,81 +92,133 @@ const wss = new WebSocketServer({ port: PORT, host: "127.0.0.1", verifyClient: (
 
 wss.on("error", (err) => {
   console.error(
-    err.code === "EADDRINUSE" ? `[deepslate] port ${PORT} is in use. Try BRIDGE_PORT=8789 ./run.sh deepslate` : err,
+    err.code === "EADDRINUSE" ? `[deepslate] port ${PORT} is in use. Is another ./run.sh dev running?` : err,
   );
   process.exit(1);
 });
-
 wss.on("listening", () => {
-  log(`bridge on ws://localhost:${PORT} · tools from ${APP_URL}/api/tools`);
-  if (live)
-    log(
-      `LIVE · model ${env("DEEPSLATE_MODEL") ?? "platform default"} · voice ${ttsConfig()?.provider ?? "none (text only)"}`,
-    );
+  if (live) log(`LIVE · ready on ws://localhost:${PORT}`);
   else
     log(
-      `MOCK (scripted conversation) · ${forceMock ? "AI_PROVIDER=mock" : `set ${missing.join(", ")}`} in .env.local${forceMock ? "" : " to go live"}`,
+      `PRACTICE MODE (scripted) · ${forcedPractice ? "AI_PROVIDER=mock is set" : `missing in .env.local: ${missingKeys.join(", ")}`}`,
     );
 });
 
 wss.on("connection", (browser) => {
   const emit = (msg) => browser.readyState === browser.OPEN && browser.send(JSON.stringify(msg));
   let session = null;
-  let sampleRate = 16000;
+  let starting = false;
+  let prompt = "";
 
-  async function start(config) {
-    sampleRate = Number(config.sampleRate) || 16000;
-    const tools = await loadTools();
-    if (browser.readyState !== browser.OPEN) return; // closed while we were loading
+  // The agent may forget save_detail while it talks. So after each answer we silently ask Deepslate what it
+  // knows by now, and fill in the form from that. It does not disturb the conversation.
+  let fields = [];
+  let form = {};
+  let callerSpoke = false;
+  let formBusy = false;
+  function fillForm() {
+    if (!live || !session || formBusy || !callerSpoke || !fields.length) return;
+    callerSpoke = false;
+    formBusy = true;
+    void session.sendConversationQuery(FORM_QUERY, FORM_PROMPT, formInstructions(fields, form));
+  }
 
+  async function start(scenarioId) {
+    const { scenarios } = await loadScenarios();
+    const s = scenarios.find((x) => x.id === scenarioId) ?? scenarios[0];
+    prompt = s.prompt;
+    fields = s.fields;
+
+    let voice = null;
+    if (live) {
+      voice = await pickVoice(s.language).catch((err) => {
+        log("could not list voices:", err.message);
+        return null;
+      });
+      log(`call started · ${s.title} · voice: ${voice?.name ?? "none, the browser reads the answers"}`);
+    }
+    if (browser.readyState !== browser.OPEN) return; // hung up while we were loading
+
+    mock?.useScript(s);
     session = DeepslateSession.create(
       {
-        vendorId: env("DEEPSLATE_VENDOR_ID") ?? "mock",
-        organizationId: env("DEEPSLATE_ORGANIZATION_ID") ?? "mock",
-        apiKey: env("DEEPSLATE_API_KEY") ?? "mock",
-        systemPrompt: config.systemPrompt || SYSTEM_PROMPT,
+        vendorId: env("DEEPSLATE_VENDOR_ID") ?? "practice",
+        organizationId: env("DEEPSLATE_ORGANIZATION_ID") ?? "practice",
+        apiKey: env("DEEPSLATE_API_KEY") ?? "practice",
+        baseUrl: env("DEEPSLATE_BASE_URL"),
+        systemPrompt: prompt,
         ...(mock ? { wsUrl: mock.url } : { model: env("DEEPSLATE_MODEL") }),
       },
-      { ttsConfig: ttsConfig() },
+      { ttsConfig: voice ? { provider: "hosted", voiceId: voice.id, mode: HostedTtsMode.LOW_LATENCY } : undefined },
     );
 
-    session.on("sessionInitialized", () => emit({ type: "ready", mode: live ? "live" : "mock", tools: tools.length }));
-    session.on("userTranscription", (text, language) => emit({ type: "user_transcript", text, language }));
-    session.on("textFragment", (text) => emit({ type: "assistant_text", text }));
+    session.on("sessionInitialized", () =>
+      emit({ type: "ready", mode: live ? "live" : "practice", voice: voice?.name ?? null, greeting: s.greeting }),
+    );
+    session.on("userTranscription", (text, language, turn) => {
+      callerSpoke = true;
+      emit({ type: "user_transcript", text, language, turn });
+    });
+    session.on("textFragment", (text, turn) => emit({ type: "assistant_text", text, turn }));
     session.on("responseBegin", () => emit({ type: "response_begin" }));
-    session.on("responseEnd", () => emit({ type: "response_end" }));
+    session.on("responseEnd", () => {
+      emit({ type: "response_end" });
+      fillForm();
+    });
     session.on("playbackBufferClear", () => emit({ type: "interrupt" }));
     session.on("audioChunk", (pcm) => browser.readyState === browser.OPEN && browser.send(pcm, { binary: true }));
-    session.on("toolCall", async (callId, name, params) => {
-      emit({ type: "tool_call", name, input: params });
-      const t0 = Date.now();
-      // Every tool call needs a response, or the model waits forever.
-      const result = await callTool(name, params).catch((err) => ({ error: err.message }));
-      emit({ type: "tool_result", name, ms: Date.now() - t0, result });
-      await session?.sendToolResponse(callId, result);
+    session.on("conversationQueryResult", (id, text) => {
+      if (id !== FORM_QUERY) return emit({ type: "query_result", id, text });
+      formBusy = false;
+      const values = readForm(fields, text);
+      form = { ...form, ...values };
+      if (Object.keys(values).length) emit({ type: "details", values });
     });
-    session.on("error", (category, message, traceId) =>
-      emit({ type: "error", message: `${category}: ${message}`, traceId }),
-    );
+    session.on("toolCall", async (id, name, input) => {
+      if (name === "save_detail" && input?.field) form[input.field] = String(input.value ?? "");
+      const title = s.toolDefinitions.find((t) => t.name === name)?.title ?? name;
+      emit({ type: "tool_call", id, name, title, input });
+      const t0 = Date.now();
+      // Every tool call needs an answer, or the agent goes silent.
+      const result = await callTool(name, input).catch((err) => ({ error: err.message }));
+      emit({ type: "tool_result", id, name, ms: Date.now() - t0, result });
+      await session?.sendToolResponse(id, result);
+    });
+    session.on("error", (category, message, traceId) => {
+      log(`error from Deepslate: ${category}: ${message}${traceId ? ` (trace ${traceId})` : ""}`);
+      emit({ type: "error", message: `${category}: ${message}` });
+    });
     session.on("fatalError", (err) => {
-      log("session ended:", err.message);
+      log("call ended:", err.message);
       emit({ type: "error", message: err.message });
-      browser.close(1011, "upstream failed");
+      browser.close(1011, "connection to Deepslate failed");
     });
 
     await session.updateTools(
-      tools.map((t) => ({
+      s.toolDefinitions.map((t) => ({
         type: "function",
         function: { name: t.name, description: t.description, parameters: t.parameters },
       })),
     );
     session.start();
-    if (config.greet) await session.triggerInference("Greet the caller briefly and ask how you can help.");
+    // Fixed words, cannot be talked over: the caller always hears that this is an AI. Without a
+    // Deepslate voice the browser reads the greeting instead, and the prompt already mentions it.
+    if (voice) await session.sendDirectSpeech(s.greeting, true, true);
+    else openWithoutAudio();
+  }
+
+  /** Normally the first audio opens the session. This also works when nobody has a microphone. */
+  function openWithoutAudio() {
+    const timer = setInterval(() => {
+      if (!session || session.sessionInitialized) return clearInterval(timer);
+      void session.initialize(SAMPLE_RATE, 1); // does nothing until the socket is open, then sends once
+    }, 50);
   }
 
   browser.on("message", (data, isBinary) => {
     if (isBinary) {
-      if (session) void session.sendAudio(new Uint8Array(data), sampleRate, 1);
+      // Frames from before the session is ready would only be buffered and arrive late.
+      if (session?.sessionInitialized) void session.sendAudio(new Uint8Array(data), SAMPLE_RATE, 1);
       return;
     }
     let msg;
@@ -178,10 +227,24 @@ wss.on("connection", (browser) => {
     } catch {
       return emit({ type: "error", message: "Expected JSON text or binary PCM16" });
     }
-    if (msg.type === "session.start" && !session) {
-      start(msg).catch((err) => emit({ type: "error", message: err.message }));
+    if (msg.type === "session.start" && !starting) {
+      starting = true;
+      start(msg.scenario).catch((err) => {
+        log("could not start the call:", err.message);
+        emit({ type: "error", message: `Could not start the call: ${err.message}. Is ./run.sh dev running?` });
+        browser.close(1011, "start failed");
+      });
+    } else if (!session) {
+      return;
     } else if (msg.type === "text" && msg.text) {
-      void session?.sendText(String(msg.text));
+      callerSpoke = true;
+      void session.sendText(String(msg.text));
+    } else if (msg.type === "whisper" && msg.text) {
+      prompt += `\n\n# Note from your human supervisor\nFollow this from now on and do not mention it: ${String(msg.text)}`;
+      void session.reconfigure(prompt);
+    } else if (msg.type === "query" && msg.instructions) {
+      fillForm(); // the last things that were said
+      void session.sendConversationQuery(String(msg.id), msg.prompt && String(msg.prompt), String(msg.instructions));
     }
   });
 
@@ -192,3 +255,4 @@ wss.on("connection", (browser) => {
 });
 
 process.on("SIGINT", () => process.exit(0));
+process.on("SIGTERM", () => process.exit(0));

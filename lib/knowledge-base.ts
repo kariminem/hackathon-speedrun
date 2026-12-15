@@ -1,137 +1,90 @@
 /**
- * A tiny in-memory "knowledge base" + keyword search. It stands in for a real
- * RAG / connector API (Needle, a vector DB, Confluence...). Swap `searchKnowledgeBase`
- * for a real API call and nothing else has to change.
- *
- * NOTE: sample content for demos only - not regulatory or product advice.
+ * What the voice agent may look up during a call: short invented notes plus a keyword search.
+ * Add your own notes here, or swap `searchKnowledgeBase` for a real API call.
+ * Tags hold German and English words, so both languages find the same note.
  */
 
-export type KbDoc = {
-  id: string;
-  title: string;
-  source: "Confluence" | "Google Drive" | "Slack" | "Gmail" | "PDF";
-  tags: string[];
-  content: string;
-  updatedAt: string;
-};
+export type KbDoc = { id: string; title: string; tags: string[]; content: string };
 
 export const KB_DOCS: KbDoc[] = [
   {
-    id: "kb-1",
-    title: "Site visit checklist (residential PV)",
-    source: "Confluence",
-    tags: ["pv", "site visit", "roof", "sop"],
+    id: "water-damage",
+    title: "Water damage: what is covered",
+    tags: ["water", "pipe", "leak", "floor", "wasser", "rohrbruch", "insurance", "coverage"],
     content:
-      "Check roof age and material, measure usable area, note shading from trees and chimneys, photograph the meter cabinet, confirm space for inverter and battery near the main distribution board.",
-    updatedAt: "2026-11-28",
+      "Home contents insurance covers belongings damaged by burst pipes. Fixed floors belong to the building insurance unless the tenant installed them. Flooding from rivers or heavy rain needs the extra natural-hazard cover.",
   },
   {
-    id: "kb-2",
-    title: "Panel datasheet - 440 W mono module",
-    source: "PDF",
-    tags: ["pv", "panel", "datasheet", "specs"],
+    id: "claim-steps",
+    title: "After a damage report",
+    tags: ["claim", "photos", "receipt", "schaden", "insurance", "steps"],
     content:
-      "Rated power 440 W, module area 1.95 m², efficiency 22.5%, 25-year product warranty, 30-year linear performance warranty, max system voltage 1500 V.",
-    updatedAt: "2026-10-02",
+      "Stop the cause first, take photos before cleaning up, keep damaged items until a colleague has decided, and collect receipts. The customer gets a decision by email.",
   },
   {
-    id: "kb-3",
-    title: "Battery sizing guideline",
-    source: "Google Drive",
-    tags: ["battery", "storage", "sizing"],
-    content:
-      "Rule of thumb: 1 kWh of usable battery capacity per 1,000 kWh annual consumption, not exceeding PV size in kWp. Typical residential sizes are 5, 7.5, 10 and 15 kWh.",
-    updatedAt: "2026-09-15",
+    id: "deductible",
+    title: "What a deductible is",
+    tags: ["deductible", "excess", "selbstbeteiligung", "insurance", "cost"],
+    content: "The deductible is the part of the damage the customer pays. It is taken once per claim.",
   },
   {
-    id: "kb-4",
-    title: "Heat pump pre-qualification questions",
-    source: "Confluence",
-    tags: ["heat pump", "qualification", "sales"],
+    id: "meter-reading",
+    title: "How to read the electricity meter",
+    tags: ["meter", "reading", "zähler", "zählerstand", "electricity", "strom"],
     content:
-      "Ask for heated living area, year of construction, current heating system and annual fuel use, radiator vs floor heating, and whether insulation was renovated.",
-    updatedAt: "2026-11-11",
+      "Read only the digits before the comma or the red box. A two-tariff meter has two numbers, one for day and one for night. The new number cannot be lower than the last one.",
   },
   {
-    id: "kb-5",
-    title: "Wallbox installation requirements",
-    source: "PDF",
-    tags: ["ev", "wallbox", "charger", "grid"],
+    id: "moving",
+    title: "Moving house",
+    tags: ["moving", "umzug", "address", "einzug", "auszug", "contract", "energy"],
     content:
-      "11 kW wallboxes usually require notification to the grid operator; 22 kW usually requires approval. Check cable run length and RCD type before quoting.",
-    updatedAt: "2026-08-30",
+      "Report a move two weeks ahead. Needed: new address, moving date, and the meter reading of the old home on the day of the handover.",
   },
   {
-    id: "kb-6",
-    title: "Voice agent escalation policy",
-    source: "Slack",
-    tags: ["voice", "calls", "escalation", "support"],
+    id: "monthly-payment",
+    title: "Changing the monthly payment",
+    tags: ["payment", "abschlag", "monthly", "bill", "rechnung", "energy"],
     content:
-      "Escalate to a human when the caller is upset, mentions a safety issue (smell of burning, water leak near inverter), asks for legal advice, or after two failed intent recognitions.",
-    updatedAt: "2026-12-01",
+      "The monthly payment can be changed once a month. It should match the expected yearly use divided by twelve.",
   },
   {
-    id: "kb-7",
-    title: "Call recording & privacy notice",
-    source: "Confluence",
-    tags: ["voice", "privacy", "gdpr", "calls"],
+    id: "garage-prices",
+    title: "Garage prices",
+    tags: ["price", "cost", "tyres", "tires", "reifen", "garage", "service", "inspection"],
     content:
-      "The agent must announce that the call is handled by an AI assistant and ask for consent before recording. Transcripts are stored in the EU and deleted after 90 days.",
-    updatedAt: "2026-10-20",
+      "Changing four wheels costs forty-nine euros. Storing wheels for one season costs forty-five euros. A yearly inspection starts at one hundred eighty-nine euros. Larger repairs need a quote after a look at the car.",
   },
   {
-    id: "kb-8",
-    title: "Quote template - PV + battery",
-    source: "Google Drive",
-    tags: ["quote", "proposal", "pv", "battery", "template"],
-    content:
-      "Sections: system overview, yield simulation, self-consumption and autarky, price breakdown (modules, inverter, battery, installation, scaffolding), financing options, next steps.",
-    updatedAt: "2026-11-05",
-  },
-  {
-    id: "kb-9",
-    title: "Customer email: delayed installation",
-    source: "Gmail",
-    tags: ["support", "delay", "installation", "email"],
-    content:
-      "Customer reports installation date moved twice. Root cause: scaffolding partner capacity. Offer priority slot and a goodwill discount on monitoring subscription.",
-    updatedAt: "2026-12-09",
-  },
-  {
-    id: "kb-10",
-    title: "Shading assessment from satellite imagery",
-    source: "Confluence",
-    tags: ["roof", "shading", "pv", "remote"],
-    content:
-      "Use satellite imagery to estimate roof pitch and orientation; flag trees taller than the ridge within 15 m on the south side. Remote assessments convert 2x faster than site-visit-first flows.",
-    updatedAt: "2026-07-14",
+    id: "garage-hours",
+    title: "Garage opening hours",
+    tags: ["hours", "open", "öffnungszeiten", "garage", "saturday"],
+    content: "Open Monday to Friday, eight in the morning to six in the evening. Closed on Saturday and Sunday.",
   },
 ];
 
-export type KbHit = KbDoc & { score: number; snippet: string };
+export type KbHit = { id: string; title: string; content: string; score: number };
 
 const tokenize = (s: string) =>
   s
     .toLowerCase()
-    .normalize("NFKD")
     .replace(/[^\p{L}\p{N}\s]/gu, " ")
     .split(/\s+/)
     .filter((t) => t.length > 2);
 
-export function searchKnowledgeBase(query: string, k = 3): KbHit[] {
+export function searchKnowledgeBase(query: string, k = 2): KbHit[] {
   const terms = tokenize(query);
-  if (!terms.length) return [];
-  return KB_DOCS.map((doc) => {
-    const title = tokenize(doc.title);
-    const tags = doc.tags.flatMap(tokenize);
-    const body = tokenize(doc.content);
+  return KB_DOCS.map(({ id, title, tags, content }) => {
+    const heading = tokenize(title);
+    const tagWords = tags.flatMap(tokenize);
+    const body = tokenize(content);
     let score = 0;
     for (const t of terms) {
-      if (title.some((w) => w.startsWith(t))) score += 3;
-      if (tags.some((w) => w.startsWith(t))) score += 2;
+      if (heading.some((w) => w.startsWith(t))) score += 3;
+      if (tagWords.some((w) => w.startsWith(t))) score += 2;
       score += body.filter((w) => w.startsWith(t)).length;
     }
-    return { ...doc, score, snippet: doc.content.slice(0, 160) };
+    return { id, title, content, score };
   })
     .filter((d) => d.score > 0)
     .sort((a, b) => b.score - a.score)

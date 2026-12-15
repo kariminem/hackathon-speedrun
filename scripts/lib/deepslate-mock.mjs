@@ -1,22 +1,22 @@
 /**
- * Offline stand-in for the Deepslate Realtime API. It speaks the real wire protocol
- * (protobuf, via Deepslate's own generated bindings), so the bridge runs exactly the same
- * code path with and without an API key. The conversation itself is scripted:
- *   you talk -> fixed transcript -> size_pv_system tool call -> answer using the tool result.
+ * Practice server: an offline stand-in for Deepslate. It speaks the real protocol (protobuf, through
+ * Deepslate's own generated bindings), so the bridge runs the same code with and without a key.
+ * The conversation is the `script` of the scenario: whatever you say, the next line is played.
  */
 import { create, fromBinary, toBinary } from "@bufbuild/protobuf";
 import { ClientBoundMessageSchema, ServiceBoundMessageSchema } from "@deepslate-labs/proto";
 import { WebSocketServer } from "ws";
 
 const SPEECH_RMS = 0.015;
-const END_OF_TURN_MS = 600;
-const MAX_TURN_MS = 5000;
+const END_OF_TURN_MS = 700;
+const MAX_TURN_MS = 6000;
+const THINK_MS = 300;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-const USER_LINES = [
-  "Hallo, wir haben ein Haus in Potsdam mit etwa 45 Quadratmetern Süddach und verbrauchen 4.500 Kilowattstunden im Jahr. Was würden Sie empfehlen?",
-  "Das klingt gut. Können Sie mich morgen zurückrufen?",
-];
+const SCRIPT_OVER = {
+  en: "That was the end of the practice script. Add your Deepslate key to talk freely.",
+  de: "Das war das Ende des Übungsgesprächs. Mit Ihrem Deepslate-Schlüssel können Sie frei sprechen.",
+};
 
 function rms(bytes) {
   const n = Math.floor(bytes.byteLength / 2);
@@ -26,33 +26,52 @@ function rms(bytes) {
   return n ? Math.sqrt(sum / n) : 0;
 }
 
-/** Quiet tone: proves the audio path when a voice is configured. Real speech needs the real API. */
-function tone(sampleRate, ms) {
-  const n = Math.round((sampleRate * ms) / 1000);
-  const out = new DataView(new ArrayBuffer(n * 2));
-  for (let i = 0; i < n; i++) out.setInt16(i * 2, Math.sin((i / sampleRate) * 2 * Math.PI * 220) * 1500, true);
-  return new Uint8Array(out.buffer);
+/** Replace {{tool.key}} with the real result of that tool. */
+function fill(value, results) {
+  if (Array.isArray(value)) return value.map((v) => fill(v, results));
+  if (value && typeof value === "object")
+    return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, fill(v, results)]));
+  if (typeof value !== "string") return value;
+  return value.replace(/\{\{(\w+)\.(\w+)\}\}/g, (_, tool, key) => String(results[tool]?.[key] ?? "…"));
 }
+
+/** The format that SUMMARY_INSTRUCTIONS in lib/scenarios.ts asks for. */
+const asLines = (s) =>
+  [
+    `SUMMARY: ${s.summary}`,
+    `TOPIC: ${s.topic}`,
+    `MOOD: ${s.mood}`,
+    `SOLVED: ${s.resolved ? "yes" : "no"}`,
+    ...(s.next_steps.length ? s.next_steps : ["none"]).map((t) => `NEXT: ${t}`),
+  ].join("\n");
 
 export function startDeepslateMock() {
   return new Promise((resolve, reject) => {
+    let scenario = null;
     const wss = new WebSocketServer({ port: 0, host: "127.0.0.1" });
     wss.on("error", reject);
-    wss.on("listening", () => resolve({ url: `ws://127.0.0.1:${wss.address().port}`, close: () => wss.close() }));
+    wss.on("listening", () =>
+      resolve({
+        url: `ws://127.0.0.1:${wss.address().port}`,
+        /** Used by the next connection. */
+        useScript: (s) => (scenario = s),
+        close: () => wss.close(),
+      }),
+    );
 
     wss.on("connection", (ws) => {
-      const send = (payload) =>
-        ws.readyState === ws.OPEN &&
-        ws.send(toBinary(ClientBoundMessageSchema, create(ClientBoundMessageSchema, { payload })));
-      let sampleRate = 16000;
-      let hasTts = false;
-      let toolNames = [];
+      const s = scenario;
+      const results = {};
+      const toolWaiters = new Map();
       let turnId = 0;
-      let userTurns = 0;
+      let line = 0;
       let busy = false;
       let speechStart = 0;
       let lastSpeech = 0;
-      const toolWaiters = new Map();
+
+      const send = (payload) =>
+        ws.readyState === ws.OPEN &&
+        ws.send(toBinary(ClientBoundMessageSchema, create(ClientBoundMessageSchema, { payload })));
 
       async function say(text) {
         const id = turnId++;
@@ -61,51 +80,36 @@ export function startDeepslateMock() {
           send({ case: "modelTextFragment", value: { text: word, turnId: id } });
           await sleep(25);
         }
-        if (hasTts) send({ case: "modelAudioChunk", value: { audio: { data: tone(sampleRate, 400) }, turnId: id } });
         send({ case: "inferenceComplete", value: { turnId: id } });
         send({ case: "responseEnd", value: { turnId: id } });
       }
 
-      async function userTurn() {
-        busy = true;
-        const n = userTurns++;
-        send({
-          case: "userTranscriptionResult",
-          value: { turnId: turnId++, text: USER_LINES[Math.min(n, USER_LINES.length - 1)], language: "de" },
-        });
-        if (n === 0 && toolNames.includes("size_pv_system")) {
-          const id = `mock-call-${n}`;
-          const result = new Promise((r) => toolWaiters.set(id, r));
-          send({
-            case: "toolCallRequest",
-            value: {
-              id,
-              name: "size_pv_system",
-              parameters: {
-                annual_consumption_kwh: 4500,
-                roof_area_m2: 45,
-                orientation: "south",
-                battery: true,
-                heat_pump: false,
-                ev_charger: false,
-              },
-            },
-          });
-          const raw = await Promise.race([result, sleep(10_000)]);
-          let s = null;
-          try {
-            s = JSON.parse(raw);
-          } catch {
-            /* fall through to the generic answer */
-          }
-          await say(
-            s?.kwp
-              ? `Für Ihr Dach passen ${String(s.kwp).replace(".", ",")} Kilowatt Peak mit ${s.panels} Modulen und ${String(s.batteryKwh).replace(".", ",")} Kilowattstunden Speicher. Darf ich einen Termin vorschlagen?`
-              : "Das rechne ich gerne für Sie aus. Wann passt Ihnen ein Termin?",
-          );
-        } else {
-          await say("Sehr gerne. Ich habe den Rückruf für morgen um zehn Uhr notiert.");
+      async function runTool({ name, input }, n) {
+        const id = `practice-${line}-${n}`;
+        const answer = new Promise((r) => toolWaiters.set(id, r));
+        send({ case: "toolCallRequest", value: { id, name, parameters: fill(input, results) } });
+        const raw = await Promise.race([answer, sleep(10_000)]);
+        try {
+          results[name] = JSON.parse(raw);
+        } catch {
+          results[name] = {};
         }
+        await sleep(250); // slow enough to watch the form fill in
+      }
+
+      async function nextLine(typed) {
+        busy = true;
+        const step = s?.script[line];
+        // Typed text is already on screen, so only speech gets a transcript (as with the real API).
+        if (!typed && step)
+          send({
+            case: "userTranscriptionResult",
+            value: { turnId: turnId++, text: step.user, language: s.language },
+          });
+        await sleep(THINK_MS);
+        for (const [n, t] of (step?.tools ?? []).entries()) await runTool(t, n);
+        await say(step ? fill(step.reply, results) : SCRIPT_OVER[s?.language ?? "en"]);
+        line++;
         busy = false;
         speechStart = 0;
       }
@@ -113,17 +117,24 @@ export function startDeepslateMock() {
       ws.on("message", (data) => {
         const { payload } = fromBinary(ServiceBoundMessageSchema, new Uint8Array(data));
         if (payload.case === "initializeSessionRequest") {
-          sampleRate = payload.value.outputAudioLine?.sampleRate ?? sampleRate;
-          hasTts = Boolean(payload.value.ttsConfiguration);
           send({ case: "sessionReady", value: {} });
-        } else if (payload.case === "updateToolDefinitionsRequest") {
-          toolNames = payload.value.toolDefinitions.map((t) => t.name);
         } else if (payload.case === "toolCallResponse") {
           toolWaiters.get(payload.value.id)?.(payload.value.result);
-        } else if (payload.case === "triggerInference") {
-          void say("Guten Tag, hier ist der Solar-Assistent. Wie kann ich helfen?");
+        } else if (payload.case === "conversationQuery") {
+          const done = line > 0;
+          const empty = {
+            summary: "The caller hung up before saying anything.",
+            topic: "No conversation",
+            mood: "neutral",
+            resolved: false,
+            next_steps: [],
+          };
+          send({
+            case: "conversationQueryResult",
+            value: { text: asLines(done && s ? s.sampleSummary : empty) },
+          });
         } else if (payload.case === "userInput" && payload.value.input.case === "textData") {
-          if (!busy) void userTurn();
+          if (!busy) void nextLine(true);
         } else if (payload.case === "userInput" && payload.value.input.case === "audioData" && !busy) {
           const now = Date.now();
           if (rms(payload.value.input.value.data) > SPEECH_RMS) {
@@ -133,7 +144,8 @@ export function startDeepslateMock() {
             }
             lastSpeech = now;
           }
-          if (speechStart && (now - lastSpeech > END_OF_TURN_MS || now - speechStart > MAX_TURN_MS)) void userTurn();
+          if (speechStart && (now - lastSpeech > END_OF_TURN_MS || now - speechStart > MAX_TURN_MS))
+            void nextLine(false);
         }
       });
     });

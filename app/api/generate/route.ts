@@ -16,7 +16,7 @@ const Body = z.object({
 export function GET() {
   return Response.json({
     tasks: TASK_NAMES.map((name) => ({ name, description: TASKS[name].description })),
-    usage: 'POST { "task": "solar_lead", "input": "...", "provider"?: "auto|anthropic|openai|mock" }',
+    usage: 'POST { "task": "call_summary", "input": "...", "provider"?: "auto|anthropic|openai|mock" }',
   });
 }
 

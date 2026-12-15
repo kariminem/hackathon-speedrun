@@ -1,4 +1,4 @@
-import { available, env, modelFor, resolveProvider } from "@/lib/server/env";
+import { available, env, modelFor, resolveProvider, ttsAvailable } from "@/lib/server/env";
 
 /**
  * GET /api/health - which providers are configured (never returns key values).
@@ -14,8 +14,12 @@ export function GET() {
       return "mock" as const;
     }
   })();
+  const missing = ["DEEPSLATE_API_KEY", "DEEPSLATE_VENDOR_ID", "DEEPSLATE_ORGANIZATION_ID"].filter(
+    (k) => !process.env[k]?.trim(),
+  );
   return Response.json({
     ok: true,
+    deepslate: { live: missing.length === 0 && e.aiProvider !== "mock", missing },
     defaultProvider,
     defaultModel: modelFor(defaultProvider),
     providers: {
@@ -31,8 +35,7 @@ export function GET() {
     },
     features: {
       transcription: avail.openai ? "openai" : "mock (or browser Web Speech API)",
-      tts: avail.openai ? "openai" : "browser speechSynthesis",
-      mcp: !!process.env.MCP_SERVER_URL,
+      tts: ttsAvailable() ? "openai" : "browser speechSynthesis",
     },
     node: process.version,
     time: new Date().toISOString(),

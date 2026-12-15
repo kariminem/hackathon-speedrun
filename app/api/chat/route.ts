@@ -15,9 +15,8 @@ const Body = z.object({
 });
 
 const DEFAULT_SYSTEM =
-  "You are a sharp, friendly assistant inside a hackathon demo app focused on renewable energy, " +
-  "voice AI and AI agents. Answer concisely, use markdown (short lists, tables) when it helps, " +
-  "and use concrete numbers.";
+  "You are a friendly phone agent. Your replies are spoken aloud: at most two short sentences, no markdown, " +
+  "no lists. Ask one question at a time and reply in the caller's language.";
 
 /**
  * POST /api/chat - streaming chat.

@@ -47,3 +47,6 @@ next-env.d.ts
 # logs & scratch
 *.log
 /tmp/
+
+# finished calls saved by the app (may contain what people said)
+/.data/

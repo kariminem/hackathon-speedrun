@@ -55,8 +55,12 @@ export function useSpeak({
           synth.getVoices().find((v) => v.lang === lang) ??
           synth.getVoices().find((v) => v.lang.startsWith(lang.slice(0, 2)));
         if (match) u.voice = match;
-        u.onend = () => resolve();
-        u.onerror = () => resolve();
+        // Chrome sometimes never reports the end. Do not wait for it longer than the text can take.
+        const limit = setTimeout(resolve, 3000 + text.length * 110);
+        u.onend = u.onerror = () => {
+          clearTimeout(limit);
+          resolve();
+        };
         synth.speak(u);
       }),
     [lang],
@@ -90,10 +94,10 @@ export function useSpeak({
       stop();
       setSpeaking(true);
       try {
-        // auto: skip the server round-trip entirely when no OpenAI key is configured
+        // auto: skip the server round-trip entirely when server TTS is off (no key, or OPENAI_TTS_MODEL=off)
         if (engine === "auto" && serverOkRef.current) {
           const health = await fetchHealth();
-          if (health && !health.providers.openai.configured) serverOkRef.current = false;
+          if (health && health.features.tts !== "openai") serverOkRef.current = false;
         }
         if (engine === "browser" || (engine === "auto" && !serverOkRef.current)) {
           await speakBrowser(text);

@@ -1,9 +1,8 @@
 #!/usr/bin/env node
 /**
  * Smoke-test every route against a running server.
- *   npm run smoke                       # against http://localhost:3000, mock provider
- *   npm run smoke -- --live             # ALSO hit the real configured providers (uses your API keys)
- *   BASE_URL=https://xyz.trycloudflare.com npm run smoke
+ *   ./run.sh smoke                      # against ./run.sh dev, costs nothing
+ *   ./run.sh smoke --live               # ALSO use your real keys (a few cents of credit)
  * Exit code 1 if anything fails.
  */
 
@@ -13,6 +12,8 @@ const BASE = (process.env.BASE_URL || args.find((a) => a.startsWith("http")) || 
   /\/$/,
   "",
 );
+
+const BRIDGE = process.env.BRIDGE_URL || "ws://localhost:8788";
 
 const results = [];
 const c = {
@@ -99,244 +100,324 @@ async function chatCheck(provider) {
   return `${chunks.length} chunks, "${text.slice(0, 40).replace(/\s+/g, " ")}…"`;
 }
 
-async function agentCheck(provider) {
-  const res = await post("/api/agent", {
-    provider,
-    goal: "A homeowner in Berlin uses 4500 kWh per year with a 40 m2 south roof and wants a battery. Size it and log the lead.",
+/** Play a whole scenario through the voice bridge, the way the Live call page does. */
+function bridgeCall({ scenario, lines, audio = false }) {
+  return new Promise((resolve, reject) => {
+    const ws = new WebSocket(BRIDGE);
+    ws.binaryType = "arraybuffer";
+    const out = { mode: "", heard: [], said: [], tools: {}, details: {}, summary: null, audioBytes: 0 };
+    let line = 0;
+    let mic = null;
+    const timer = setTimeout(() => done(new Error(`timed out on line ${line + 1}`)), 60_000);
+    const done = (err) => {
+      clearTimeout(timer);
+      clearInterval(mic);
+      ws.close();
+      if (err) reject(err);
+      else resolve(out);
+    };
+    const next = () => {
+      if (line >= lines) return ws.send(JSON.stringify({ type: "query", id: "s", instructions: "Summarise the call" }));
+      line++;
+      if (!audio) return ws.send(JSON.stringify({ type: "text", text: `test line ${line}` }));
+      // Half a second of tone, then silence, in 20 ms frames at 24 kHz: like someone speaking briefly.
+      let frame = 0;
+      clearInterval(mic);
+      mic = setInterval(() => {
+        const pcm = new Int16Array(480);
+        if (frame++ < 25) for (let i = 0; i < 480; i++) pcm[i] = Math.sin(i / 8) * 8000;
+        ws.send(pcm.buffer);
+      }, 20);
+    };
+    ws.onopen = () => ws.send(JSON.stringify({ type: "session.start", scenario }));
+    ws.onerror = () => done(new Error(`no bridge on ${BRIDGE}. It starts with ./run.sh dev`));
+    ws.onmessage = ({ data }) => {
+      if (typeof data !== "string") return void (out.audioBytes += data.byteLength);
+      const e = JSON.parse(data);
+      if (e.type === "ready") {
+        out.mode = e.mode;
+        next();
+      } else if (e.type === "user_transcript") out.heard.push(e.text);
+      else if (e.type === "response_begin") out.said.push("");
+      else if (e.type === "assistant_text") out.said[out.said.length - 1] += e.text;
+      else if (e.type === "tool_call" && e.name === "save_detail") out.details[e.input.field] = e.input.value;
+      else if (e.type === "tool_result") (out.tools[e.name] ??= []).push(e.result);
+      else if (e.type === "response_end") next();
+      else if (e.type === "query_result") {
+        out.summary = e.text;
+        done();
+      } else if (e.type === "error") done(new Error(e.message));
+    };
   });
-  assert(res.ok, `HTTP ${res.status}`);
-  const events = (await res.text())
-    .trim()
-    .split("\n")
-    .map((l) => JSON.parse(l));
-  const err = events.find((e) => e.type === "error");
-  assert(!err, `agent error: ${err?.message}`);
-  const done = events.filter((e) => e.type === "step" && e.step.status === "done");
-  assert(done.length >= 1, "no completed tool steps");
-  const final = events.find((e) => e.type === "final");
-  assert(final?.text, "no final answer");
-  return `${done.length} tool steps: ${[...new Set(done.map((e) => e.step.tool))].join(", ")}`;
 }
 
 async function main() {
   console.log(`\nSmoke testing ${BASE}${LIVE ? " (LIVE providers)" : ""}\n`);
 
   let health;
-  await test("GET /api/tools lists tools as JSON Schema", async () => {
-    const { res, body } = await json("/api/tools");
-    assert(res.status === 200, `status ${res.status}`);
-    const pv = body.tools.find((t) => t.name === "size_pv_system");
-    assert(pv?.parameters?.type === "object" && pv.description, "size_pv_system schema missing");
-  });
-  await test("POST /api/tools runs a tool", async () => {
-    const input = {
-      annual_consumption_kwh: 4500,
-      roof_area_m2: 45,
-      orientation: "south",
-      battery: true,
-      heat_pump: false,
-      ev_charger: false,
-    };
-    const res = await post("/api/tools", { name: "size_pv_system", input });
-    const body = await res.json();
-    assert(res.status === 200 && body.result.kwp > 0, `status ${res.status}`);
-  });
-  await test("POST /api/tools rejects bad input + unknown tools", async () => {
-    const bad = await post("/api/tools", { name: "size_pv_system", input: { orientation: "up" } });
-    const unknown = await post("/api/tools", { name: "nope", input: {} });
-    assert(bad.status === 400 && unknown.status === 404, `${bad.status}/${unknown.status}`);
-  });
   await test("GET /api/health", async () => {
     const { res, body } = await json("/api/health");
     assert(res.ok && body?.ok, `HTTP ${res.status}`);
     health = body;
-    return `default=${body.defaultProvider} (${body.defaultModel}), node ${body.node}`;
+    return `Deepslate: ${body.deepslate.live ? "live" : "practice mode"}, text AI: ${body.defaultProvider}, node ${body.node}`;
   });
   if (!health) {
-    console.log(c.red("\nServer not reachable. Start it with `npm run dev` (or use `npm run verify`).\n"));
+    console.log(c.red("\nServer not reachable. Start it with ./run.sh dev\n"));
     process.exit(1);
   }
 
   console.log(c.dim("\n  pages"));
-  for (const path of ["/", "/chat", "/voice", "/agent"]) {
+  for (const path of ["/", "/calls", "/lab"]) {
     await test(`GET ${path}`, async () => {
       const res = await fetch(BASE + path);
       const html = await res.text();
       assert(res.ok, `HTTP ${res.status}`);
-      assert(html.includes("Speedrun"), "page did not render the app shell");
+      assert(html.includes("Call Studio"), "page did not render the app shell");
     });
   }
 
-  console.log(c.dim("\n  /api/mock-data"));
-  await test("dashboard bundle", async () => {
-    const { res, body } = await json("/api/mock-data?type=dashboard");
+  console.log(c.dim("\n  scenarios and tools"));
+  let scenarios = [];
+  await test("every scenario has a prompt, fields and known tools", async () => {
+    const { res, body } = await json("/api/scenarios");
     assert(res.ok, `HTTP ${res.status}`);
-    for (const k of ["kpis", "energy", "hourly", "leads", "pipeline", "calls", "activity"])
-      assert(Array.isArray(body[k]), `missing ${k}`);
-    assert(body.energy.length === 12 && body.hourly.length === 24, "unexpected series length");
-    return `${body.kpis.length} KPIs, ${body.leads.length} leads`;
+    scenarios = body.scenarios;
+    for (const s of scenarios) {
+      assert(s.prompt.includes(s.greeting) && s.prompt.includes("# Role"), `${s.id}: prompt is incomplete`);
+      const unknown = s.tools.filter((t) => !s.toolDefinitions.some((d) => d.name === t));
+      assert(!unknown.length, `${s.id}: unknown tools ${unknown.join(", ")}`);
+      const keys = new Set(s.fields.map((f) => f.key));
+      const bad = s.script
+        .flatMap((l) => l.tools ?? [])
+        .filter((t) => t.name === "save_detail" && !keys.has(t.input.field));
+      assert(!bad.length, `${s.id}: script saves an unknown field`);
+    }
+    return scenarios.map((s) => s.id).join(", ");
   });
-  await test("leads?count=5 is deterministic", async () => {
-    const a = (await json("/api/mock-data?type=leads&count=5&seed=7")).body;
-    const b = (await json("/api/mock-data?type=leads&count=5&seed=7")).body;
-    assert(a.length === 5, `expected 5 rows, got ${a.length}`);
-    assert(a[0].name === b[0].name && a[4].valueEur === b[4].valueEur, "same seed returned different data");
+  const run = async (name, input) => (await (await post("/api/tools", { name, input })).json()).result;
+  // These check the example tools. Delete a tool from lib/server/tools.ts and its test is skipped.
+  const toolNames = (await json("/api/tools")).body.tools.map((t) => t.name);
+  const testTool = (tool, name, fn) =>
+    toolNames.includes(tool) ? test(name, fn) : skip(name, `you removed the example tool ${tool}`);
+  await testTool("lookup_customer", "customer lookup, found and not found", async () => {
+    const hit = await run("lookup_customer", { customer_number: "4-7-1-1" });
+    const miss = await run("lookup_customer", { customer_number: "9999" });
+    assert(hit.found && hit.name === "Anna Weber" && !miss.found, JSON.stringify({ hit, miss }));
   });
-  await test("knowledge-base search", async () => {
-    const { body } = await json("/api/mock-data?type=search&q=battery%20sizing");
-    assert(body.length > 0 && body[0].title.toLowerCase().includes("battery"), "expected a battery doc first");
-    return body[0].title;
+  await testTool("submit_meter_reading", "meter reading: too low, too high, fine", async () => {
+    const read = (reading_kwh) => run("submit_meter_reading", { customer_number: "1234", reading_kwh });
+    const [low, high, fine] = [await read(19400), await read(514000), await read(51400)];
+    assert(!low.accepted && !high.accepted && fine.accepted, JSON.stringify({ low, high, fine }));
+    return `${fine.used_since_last_reading_kwh} kWh used`;
   });
-  await test("PV sizing calculator", async () => {
-    const { body } = await json("/api/mock-data?type=sizing&kwh=4500&m2=45&orientation=south&battery=1");
-    assert(body.kwp > 3 && body.kwp < 12 && body.batteryKwh > 0 && body.paybackYears > 0, "implausible sizing");
-    return `${body.kwp} kWp, ${body.batteryKwh} kWh battery, payback ${body.paybackYears}y`;
+  await testTool("book_appointment", "a booked time cannot be booked twice", async () => {
+    const book = () => run("book_appointment", { name: "Test", service: "Test", day: "friday", time: "15:00" });
+    const first = await book();
+    const second = await book();
+    assert(!second.booked, "the same time was booked twice");
+    return first.booked ? "" : "already taken by an earlier run";
   });
-  await test("unknown type -> 400", async () => {
-    const { res } = await json("/api/mock-data?type=nope");
-    assert(res.status === 400, `expected 400, got ${res.status}`);
+  await testTool("search_knowledge", "knowledge search in English and German", async () => {
+    const en = await run("search_knowledge", { query: "burst pipe floor" });
+    const de = await run("search_knowledge", { query: "Zählerstand ablesen" });
+    assert(
+      en.results[0]?.title.startsWith("Water") && de.results[0]?.title.includes("meter"),
+      JSON.stringify({ en, de }),
+    );
+  });
+  await test("bad tool input -> 400, unknown tool -> 404", async () => {
+    const bad = await post("/api/tools", { name: "save_detail", input: { field: 1 } });
+    const unknown = await post("/api/tools", { name: "nope", input: {} });
+    assert(bad.status === 400 && unknown.status === 404, `${bad.status}/${unknown.status}`);
   });
 
-  console.log(c.dim("\n  /api/chat"));
-  await test("UI message stream (mock)", () => chatCheck("mock"));
-  await test("reasoning parts are streamed (mock)", async () => {
-    const res = await post("/api/chat", { provider: "mock", messages: [{ role: "user", content: "hi" }] });
-    const chunks = await readSse(res);
-    assert(
-      chunks.some((ch) => ch.type === "reasoning-delta"),
-      "no reasoning-delta",
-    );
-    const start = chunks.find((ch) => ch.type === "start");
-    assert(start?.messageMetadata?.provider === "mock", "missing provider metadata");
+  console.log(c.dim("\n  full calls through the voice bridge"));
+  if (health.deepslate.live) skip("practice calls", "you are live. Use ./run.sh deepslate:check to test your account");
+  else {
+    for (const s of scenarios) {
+      await test(`practice call: ${s.id}`, async () => {
+        const call = await bridgeCall({ scenario: s.id, lines: s.script.length });
+        assert(call.mode === "practice", `expected practice mode, got ${call.mode}`);
+        assert(call.said.length === s.script.length, `${call.said.length} of ${s.script.length} answers`);
+        const failed = Object.entries(call.tools).filter(([, r]) => r.some((x) => x.error));
+        assert(!failed.length, `tool failed: ${JSON.stringify(failed)}`);
+        assert(/^SUMMARY: .+/m.test(call.summary), "no summary");
+        // "…" is what an unfilled {{tool.value}} turns into.
+        // Booked times run out when the test is repeated, so it is fine there.
+        if (!s.tools.includes("check_availability"))
+          assert(!call.said.join().includes("…"), `unfilled text: ${call.said.join(" | ")}`);
+        return `${Object.keys(call.details).length} details, tools: ${Object.keys(call.tools).join(", ")}`;
+      });
+    }
+    await test("practice call with audio", async () => {
+      const [first] = scenarios;
+      const lines = Math.min(2, first.script.length);
+      const call = await bridgeCall({ scenario: first.id, lines, audio: true });
+      assert(call.heard.length === lines, `heard ${call.heard.length} of ${lines} lines`);
+      return `"${call.heard.at(-1).slice(0, 40)}…"`;
+    });
+  }
+
+  console.log(c.dim("\n  call log and Deepslate webhooks"));
+  const callIds = async () => (await json("/api/calls")).body.calls.map((x) => x.id);
+  const remove = (id) => fetch(`${BASE}/api/calls?id=${id}`, { method: "DELETE" });
+  await test("save, list and delete a call", async () => {
+    const call = {
+      id: "smoke-test",
+      source: "practice",
+      scenario: "Smoke test",
+      startedAt: new Date().toISOString(),
+      durationSec: 5,
+      transcript: [{ who: "caller", text: "Hello" }],
+      details: {},
+      actions: [],
+      responseMs: [],
+      summary: null,
+    };
+    const res = await post("/api/calls", call);
+    assert(res.ok && (await callIds()).includes("smoke-test"), `HTTP ${res.status}: ${await res.text()}`);
+    await remove("smoke-test");
+    assert(!(await callIds()).includes("smoke-test"), "the call was not deleted");
+    const bad = await post("/api/calls", { id: "x" });
+    assert(bad.status === 400, `expected 400, got ${bad.status}`);
   });
-  await test("plain text stream, curl-style body (mock)", async () => {
+  const token = process.env.WEBHOOK_TOKEN?.trim();
+  const hook = (path, body, auth = token && `Bearer ${token}`) =>
+    fetch(BASE + path, {
+      method: "POST",
+      headers: { "content-type": "application/json", ...(auth ? { authorization: auth } : {}) },
+      body: JSON.stringify(body),
+    });
+  await test("tool webhook", async () => {
+    const event = {
+      type: "tool_webhook",
+      name: "save_detail",
+      callId: "c",
+      sessionId: "s",
+      transport: { type: "sip" },
+    };
+    const res = await hook("/api/deepslate/tools", { ...event, parameters: { field: "name", value: "Test" } });
+    const body = await res.json();
+    assert(res.ok && body.saved === "name", `HTTP ${res.status}: ${JSON.stringify(body)}`);
+  });
+  await test("call_concluded webhook, delivered twice, shows up once", async () => {
+    const t = Date.now();
+    const event = {
+      type: "call_concluded",
+      callId: "smoke-hook",
+      sessionId: "smoke-hook",
+      startedAt: t - 60_000,
+      endedAt: t,
+      shortSummary: "Pipe burst",
+      summary: "The caller reported a burst pipe.",
+      transport: { type: "sip", callingNumber: "anonymous" },
+      messages: [
+        { type: "text", role: "USER", timestamp: t, text: "A pipe burst." },
+        {
+          type: "tool_call",
+          role: "TOOL_CALL",
+          timestamp: t,
+          callId: "1",
+          toolName: "save_detail",
+          parameters: { field: "incident", value: "Burst pipe" },
+        },
+        {
+          type: "tool_call",
+          role: "TOOL_CALL",
+          timestamp: t,
+          callId: "2",
+          toolName: "create_case",
+          parameters: { type: "claim" },
+        },
+        {
+          type: "tool_result",
+          role: "TOOL_CALL_RESULT",
+          timestamp: t,
+          callId: "2",
+          toolName: "create_case",
+          text: '{"case_number":"1"}',
+        },
+      ],
+    };
+    const first = await hook("/api/deepslate/events", event);
+    const second = await hook("/api/deepslate/events", event);
+    assert(first.ok && second.ok, `HTTP ${first.status}/${second.status}`);
+    const saved = (await json("/api/calls")).body.calls.filter((x) => x.id === "smoke-hook");
+    await remove("smoke-hook");
+    assert(saved.length === 1, `saved ${saved.length} times`);
+    const [call] = saved;
+    assert(call.durationSec === 60 && Object.values(call.details).includes("Burst pipe"), JSON.stringify(call));
+    assert(call.actions.length === 1 && call.actions[0].result.case_number === "1", JSON.stringify(call.actions));
+  });
+  if (token)
+    await test("webhooks reject a wrong token", async () => {
+      const res = await hook("/api/deepslate/tools", { name: "lookup_customer" }, "Bearer wrong");
+      assert(res.status === 401, `expected 401, got ${res.status}`);
+    });
+
+  console.log(c.dim("\n  toolbox (optional text AI)"));
+  await test("chat stream (scripted)", () => chatCheck("mock"));
+  await test("plain text stream", async () => {
     const res = await post("/api/chat", {
       provider: "mock",
       format: "text",
-      messages: [{ role: "user", content: "solar for 4500 kWh?" }],
+      messages: [{ role: "user", content: "A pipe burst" }],
     });
     const text = await res.text();
-    assert(res.ok && text.includes("kWp"), "unexpected text response");
-    return `${text.length} chars`;
+    assert(res.ok && text.includes("customer number"), `unexpected: ${text}`);
   });
-  await test("bad body -> 400", async () => {
+  await test("bad chat body -> 400", async () => {
     const res = await post("/api/chat", { nope: true });
     assert(res.status === 400, `expected 400, got ${res.status}`);
   });
-  if (!health.providers.anthropic.configured) {
-    await test("missing ANTHROPIC_API_KEY -> clear 400", async () => {
-      const res = await post("/api/chat", { provider: "anthropic", messages: [{ role: "user", content: "hi" }] });
-      const body = await res.json();
-      assert(
-        res.status === 400 && body.error.includes("ANTHROPIC_API_KEY"),
-        `got ${res.status} ${JSON.stringify(body)}`,
-      );
-    });
-  }
-
-  console.log(c.dim("\n  /api/generate"));
-  await test("GET lists tasks", async () => {
-    const { body } = await json("/api/generate");
-    assert(
-      body.tasks.some((t) => t.name === "solar_lead"),
-      "solar_lead missing",
-    );
-    return body.tasks.map((t) => t.name).join(", ");
-  });
-  await test("solar_lead extraction (mock)", async () => {
-    const { res, body } = await json("/api/generate", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({
-        task: "solar_lead",
-        provider: "mock",
-        input: "Hallo, hier ist Anna Weber aus Potsdam. 45 m² Süddach, 4.500 kWh im Jahr, Solaranlage mit Speicher.",
-      }),
-    });
-    assert(res.ok, `HTTP ${res.status}: ${JSON.stringify(body)}`);
-    assert(
-      body.data.city === "Potsdam" && body.data.annual_consumption_kwh === 4500,
-      `unexpected: ${JSON.stringify(body.data)}`,
-    );
-    return `${body.data.customer_name}, ${body.data.city}, ${body.data.annual_consumption_kwh} kWh`;
-  });
-  for (const task of ["call_summary", "proposal", "agent_plan", "extract"]) {
-    await test(`${task} (mock)`, async () => {
+  const { body: taskList } = await json("/api/generate");
+  for (const { name } of taskList.tasks) {
+    await test(`${name} (scripted)`, async () => {
       const res = await post("/api/generate", {
-        task,
+        task: name,
         provider: "mock",
-        input: "Customer in Hamburg wants a heat pump appointment.",
+        input: "Hi, this is Anna Weber. A pipe burst.",
       });
       const body = await res.json();
       assert(res.ok && body.data, `HTTP ${res.status}: ${JSON.stringify(body)}`);
     });
   }
-  await test("invalid task -> 400", async () => {
-    const res = await post("/api/generate", { task: "nope", input: "x" });
-    assert(res.status === 400, `expected 400, got ${res.status}`);
-  });
-
-  console.log(c.dim("\n  /api/audio-transcribe, /api/tts"));
-  await test("transcribe WAV upload (mock)", async () => {
+  const transcribeTone = async (provider) => {
     const form = new FormData();
     form.append("file", new Blob([makeWav()], { type: "audio/wav" }), "tone.wav");
-    form.append("provider", "mock");
+    form.append("provider", provider);
     const { res, body } = await json("/api/audio-transcribe", { method: "POST", body: form });
-    assert(res.ok && body.text, `HTTP ${res.status}: ${JSON.stringify(body)}`);
-    return `${body.bytes} bytes -> "${body.text.slice(0, 30)}…"`;
-  });
-  await test("missing file -> 400", async () => {
-    const { res } = await json("/api/audio-transcribe", { method: "POST", body: new FormData() });
-    assert(res.status === 400, `expected 400, got ${res.status}`);
-  });
-  if (health.providers.openai.configured) {
-    if (LIVE) {
-      await test("TTS returns audio (OpenAI)", async () => {
-        const res = await post("/api/tts", { text: "Hello from the hackathon." });
-        assert(res.ok && res.headers.get("content-type")?.includes("audio"), `HTTP ${res.status}`);
-        return `${(await res.arrayBuffer()).byteLength} bytes`;
-      });
-    } else skip("TTS (OpenAI)", "pass --live to call the real API");
-  } else {
-    await test("TTS without OpenAI key -> 501 (browser fallback)", async () => {
+    assert(res.ok, `HTTP ${res.status}: ${body?.error}`);
+    return `model ${body.model}`;
+  };
+  await test("transcribe a recording (scripted)", () => transcribeTone("mock"));
+  if (health.features.tts !== "openai") {
+    await test("server voice off -> 501 (the browser voice is used)", async () => {
       const res = await post("/api/tts", { text: "hello" });
       assert(res.status === 501, `expected 501, got ${res.status}`);
     });
   }
 
-  console.log(c.dim("\n  /api/agent"));
-  await test("tool-calling agent (mock)", () => agentCheck("mock"));
-
   if (LIVE) {
-    console.log(c.dim("\n  live providers"));
+    console.log(c.dim("\n  your text AI keys"));
     for (const p of ["anthropic", "openai"]) {
       if (!health.providers[p].configured) {
-        skip(`${p}`, "no API key configured");
+        skip(p, "no key");
         continue;
       }
       await test(`chat via ${p}`, () => chatCheck(p));
-      await test(`structured output via ${p}`, async () => {
+      await test(`structured answer via ${p}`, async () => {
         const res = await post("/api/generate", {
-          task: "solar_lead",
+          task: "call_summary",
           provider: p,
-          input: "I'm Tom from Leipzig, we use 5200 kWh a year and want solar + battery.",
+          input: "Hi, this is Tom. My bill is wrong.",
         });
         const body = await res.json();
         assert(res.ok, `HTTP ${res.status}: ${body.error}`);
-        return `${body.data.city}, ${body.data.annual_consumption_kwh} kWh, ${body.ms}ms`;
-      });
-      await test(`tool agent via ${p}`, () => agentCheck(p));
-    }
-    if (health.providers.openai.configured) {
-      await test("transcribe via OpenAI", async () => {
-        const form = new FormData();
-        form.append("file", new Blob([makeWav()], { type: "audio/wav" }), "tone.wav");
-        form.append("provider", "openai");
-        const { res, body } = await json("/api/audio-transcribe", { method: "POST", body: form });
-        assert(res.ok, `HTTP ${res.status}: ${body?.error}`);
-        return `model ${body.model}, text: "${body.text}"`;
+        return `"${body.data.topic}", ${body.ms} ms`;
       });
     }
+    if (health.providers.openai.configured) await test("transcribe via openai", () => transcribeTone("openai"));
   }
 
   const failed = results.filter((r) => !r.ok);

@@ -1,7 +1,7 @@
 "use client";
 
 import { usePathname } from "next/navigation";
-import { ProviderBadge } from "@/components/provider-badge";
+import { DeepslateBadge } from "@/components/call/deepslate-badge";
 import { Separator } from "@/components/ui/separator";
 import { SidebarTrigger } from "@/components/ui/sidebar";
 import { NAV } from "@/lib/nav";
@@ -14,9 +14,9 @@ export function SiteHeader() {
       <SidebarTrigger className="-ml-1" />
       <Separator orientation="vertical" className="mr-2 data-[orientation=vertical]:h-4" />
       <div className="min-w-0 flex-1">
-        <h1 className="truncate text-sm font-medium">{page?.title ?? "Speedrun"}</h1>
+        <h1 className="truncate text-sm font-medium">{page?.title ?? "Call Studio"}</h1>
       </div>
-      <ProviderBadge />
+      <DeepslateBadge />
     </header>
   );
 }
