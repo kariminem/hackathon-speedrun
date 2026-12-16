@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { startFreshCall } from "@/lib/server/spreeair-client";
 import { runTool, toolDefinitions, TOOLS_BY_NAME } from "@/lib/server/tools";
 
 /**
@@ -6,6 +7,7 @@ import { runTool, toolDefinitions, TOOLS_BY_NAME } from "@/lib/server/tools";
  *
  *   GET  /api/tools                    -> { tools: [{ name, title, description, parameters }] }
  *   POST /api/tools { name, input }    -> { name, title, ms, result }
+ *   DELETE /api/tools                  -> resets the simulated airline. The bridge does this before each call
  *
  * No login: the bundled tools only touch invented data. Add a check before a tool does something real.
  */
@@ -13,6 +15,11 @@ const Body = z.object({ name: z.string().min(1), input: z.record(z.string(), z.u
 
 export function GET() {
   return Response.json({ tools: toolDefinitions() });
+}
+
+export function DELETE() {
+  startFreshCall();
+  return Response.json({ ok: true });
 }
 
 export async function POST(req: Request) {

@@ -141,6 +141,7 @@ function bridgeCall({ scenario, lines, audio = false }) {
       else if (e.type === "response_begin") out.said.push("");
       else if (e.type === "assistant_text") out.said[out.said.length - 1] += e.text;
       else if (e.type === "tool_call" && e.name === "save_detail") out.details[e.input.field] = e.input.value;
+      else if (e.type === "details") Object.assign(out.details, e.values);
       else if (e.type === "tool_result") (out.tools[e.name] ??= []).push(e.result);
       else if (e.type === "response_end") next();
       else if (e.type === "query_result") {
@@ -199,6 +200,56 @@ async function main() {
   const toolNames = (await json("/api/tools")).body.tools.map((t) => t.name);
   const testTool = (tool, name, fn) =>
     toolNames.includes(tool) ? test(name, fn) : skip(name, `you removed the example tool ${tool}`);
+  // The SpreeAir checks use the invented passengers, so they are skipped once the real airline is connected.
+  const airTest = (name, fn) =>
+    health.airline === "simulated"
+      ? test(name, async () => {
+          await fetch(`${BASE}/api/tools`, { method: "DELETE" });
+          return fn();
+        })
+      : skip(name, "SPREEAIR_API_URL is set");
+  const lookup = (booking_reference, passenger_name) => run("lookup_booking", { booking_reference, passenger_name });
+  const air = (name, booking_reference, more) => run(name, { booking_reference, ...more });
+  await airTest("SpreeAir: names by sound, misheard reference, wrong name", async () => {
+    const exact = await lookup("KL42XR", "Emma Carter");
+    const sound = await lookup("gr 71 qd", "Katarina Meyer");
+    const misheard = await lookup("FV58CT", "Daniel Fischer");
+    const twoPeople = await lookup(null, "Sofia Klein");
+    const wrong = await lookup("KL42XR", "Peter Schulz");
+    const nobody = await lookup("AAAAAA", "Peter Schulz");
+    assert(exact.found && !exact.check && sound.passenger === "Katharina Maier", JSON.stringify({ exact, sound }));
+    assert(misheard.reference === "FW58ZT" && misheard.check, JSON.stringify(misheard));
+    assert(!twoPeople.found && !wrong.found && !nobody.found, JSON.stringify({ twoPeople, wrong, nobody }));
+  });
+  await airTest("SpreeAir: rebook a flight, seats count", async () => {
+    const { first, flights } = await air("search_flights", "KL42XR");
+    const made = await air("rebook_flight", "KL42XR", { flight_number: first });
+    const invented = await air("rebook_flight", "KL42XR", { flight_number: "SPR 999" });
+    assert(flights.length === 2 && made.done && !invented.done, JSON.stringify({ flights, made, invented }));
+    assert(made.screen.trip.solution.kind === "flight", "the card does not show the flight");
+    return `${made.flight_number}, ${made.departs}`;
+  });
+  await airTest("SpreeAir: flights full, train voucher instead", async () => {
+    const full = await air("search_flights", "FW58ZT");
+    const voucher = await air("issue_train_voucher", "FW58ZT");
+    const again = await air("issue_train_voucher", "FW58ZT");
+    const noTrain = await air("issue_train_voucher", "KL42XR");
+    assert(!full.flights.length && voucher.done && !noTrain.done, JSON.stringify({ full, voucher, noTrain }));
+    assert(again.voucher_code === voucher.voucher_code, "a second voucher was issued");
+    return `${voucher.voucher_code}, ${voucher.worth_eur} euros`;
+  });
+  await airTest("SpreeAir: a child alone goes to a human", async () => {
+    const child = await lookup("HA63TU", "Mia Hoffmann");
+    const blocked = await air("rebook_flight", "HA63TU", { flight_number: "SPR 741" });
+    const t = { passenger_name: null, reason: "Child alone", urgent: true, summary: "Test." };
+    const ticket = await air("hand_off_to_human", "HA63TU", t);
+    const byName = await air("hand_off_to_human", null, { ...t, passenger_name: "Mia Hofmann" });
+    const unknown = await air("hand_off_to_human", null, t);
+    assert(child.next.includes("hand_off_to_human") && !blocked.done, JSON.stringify({ child, blocked }));
+    assert(byName.screen.trip.reference === "HA63TU", "the ticket is not linked to the booking");
+    assert(ticket.done && unknown.done && ticket.screen.trip.human.summary, JSON.stringify(ticket));
+    return `ticket ${ticket.ticket}, ${ticket.callback}`;
+  });
   await testTool("lookup_customer", "customer lookup, found and not found", async () => {
     const hit = await run("lookup_customer", { customer_number: "4-7-1-1" });
     const miss = await run("lookup_customer", { customer_number: "9999" });

@@ -1,14 +1,23 @@
-# Tomorrow: start here
+# Start here
 
-Sync Night x Factory Berlin, Wed 16 Dec, 17:00 to 22:30, Rheinsberger Str. 76/77.
-You are on the **Deepslate** track. Deepslate makes AI that talks on the phone.
+Sync Night x Factory Berlin, Wed 16 Dec, 17:00 to 22:30, Rheinsberger Str. 76/77. **Deepslate** track.
 
-This repo is a working AI phone agent. You talk, it answers, it fills in a form, looks things up, and
-writes a summary when you hang up. Tomorrow you change **what it is for**. You do not start from zero.
+**The challenge: "Strike Day at BER".** Build the hotline agent for SpreeAir, an invented airline. Ground staff
+are on strike and passengers are stranded. The agent must **rebook flights**, **find alternatives** such as a
+train voucher, and **hand off to a human**. At 18:00 you get their airline system (AgentDesk and its API) and a
+new, unreleased voice model. At 19:45 the brief changes.
 
-If you only read one section, read **Tonight**.
+**You already have a working version.** It is the first agent on the Live call page, with invented airline data.
+At the event you connect the real airline, react to the wildcard, and make it good.
 
-## Tonight (about an hour, on the MacBook)
+| When | What matters |
+|---|---|
+| Now | **Before you leave**, below |
+| 18:00 | **Connect the real airline** |
+| 19:45 | **The wildcard** |
+| 21:30 | **The 3-minute demo** |
+
+## Before you leave (about 45 minutes, on the MacBook)
 
 Do this at home. The setup downloads about 1 GB, and venue wifi is a gamble.
 
@@ -51,20 +60,20 @@ Your keys are **not on GitHub**, on purpose, so the Mac does not have them yet.
    ```
    Green lines and `Ready` mean the AI answered you. A red line tells you what is wrong.
 
-This works: on 15 December all three agents took real calls through Deepslate, in English and German. Only the
+This works: on 16 December the SpreeAir agent took real calls through Deepslate, in English and German. Only the
 MacBook's own microphone is untested, and step 5 is that test. You have €15 of credit, about 750 minutes. [1]
 
-**4. Install Claude Code and log in.** It builds with you tomorrow, on your Claude subscription.
+**4. Install Claude Code and log in.** It builds with you tonight, on your Claude subscription.
 
 ```bash
 curl -fsSL https://claude.ai/install.sh | bash
 claude                        # run it inside hackathon-speedrun
 ```
 
-Your plan has a usage limit that refills over time. Go easy on it tomorrow afternoon.
+Your plan has a usage limit that refills over time. Go easy on it until 18:00.
 
 **5. Make three calls.** Put headphones on, run `./run.sh dev`, open http://localhost:3000 in Chrome, and
-allow the microphone. Try each of the three agents. The badge at the top must say **Deepslate live**. If it says
+allow the microphone. Call as Emma Carter, Daniel Fischer and Mia Hoffmann (see "Try saying"). The badge at the top must say **Deepslate live**. If it says
 **Practice mode**, the keys are missing and the app plays a script.
 
 **6. Call their own demo: +49 398770520935.** [1] Interrupt it, mumble, change your mind, switch language.
@@ -96,10 +105,12 @@ After you change `.env.local`, stop `dev` and start it again.
 
 | I want to... | Edit this |
 |---|---|
-| Change who the agent is, what it asks, what it says | **`lib/scenarios.ts`**, start here |
+| **Change the rules: who gets a flight, a voucher, a human** | **`lib/spreeair-policy.ts`**, this is the file for the wildcard |
+| **Connect the real airline** | **`lib/server/spreeair-client.ts`**, the part called `realAirline` |
+| Change who the agent is, what it asks, what it says | `lib/scenarios.ts`, the block `SPREEAIR` |
+| Change the invented passengers and flights | `lib/server/spreeair-simulator.ts` |
+| Change the passenger card | `components/call/trip-card.tsx` |
 | Give it a new ability (book, check, look up, call an API) | `lib/server/tools.ts`, copy a `tool()` block |
-| Change the invented customers and free times | `lib/demo-data.ts` |
-| Change the facts it can look up | `lib/knowledge-base.ts` |
 | Change the screen | `components/call/call-console.tsx` |
 
 During a call, two buttons are worth showing: **Whisper to agent** (a supervisor secretly steers it) and
@@ -131,7 +142,9 @@ During a call, two buttons are worth showing: **Whisper to agent** (a supervisor
 **Give them useful feedback.** These come from using the product, on 15 December:
 
 1. *Names:* the caller said "Sofia Klein" and the booking was saved as "Sophia Klein". The two sound the same, so
-   no AI can hear the difference. The agent should have asked for the spelling. Ask how they handle that.
+   no AI can hear the difference. So this app compares names **by sound** (Kölner Phonetik, made for German names)
+   and forgives one or two misheard letters in a booking reference. In a test call the model heard "GA71QD" and
+   "Meyer", and the app still found GR71QD, Katharina Maier. Tell them about this. It is your best technical story.
 2. *A real bug, maybe:* `ConversationQuery` asks the model about the call. Asked for JSON, it wrote down its
    thinking, for up to 15 seconds, and never gave the answer (3 tries out of 3). Asked for plain lines, it answered in under a second.
    This repo uses plain lines because of that.
@@ -145,92 +158,118 @@ interrupted to change Thursday to Friday, it followed. It usually started answer
 
 Say it kindly, as a question. Companies remember people who actually used the product.
 
-## From challenge to demo
+## 18:00: connect the real airline
 
-The challenge is not public, so listen first. Then do this:
+1. Put what they give you into `.env.local`:
+   ```
+   SPREEAIR_API_URL=https://...
+   SPREEAIR_API_KEY=...
+   DEEPSLATE_MODEL=...          # the name of the new voice model
+   ```
+2. Run `claude` in this folder and paste this, with their API docs:
 
-**1. Finish this sentence with your team:**
-"When ______ calls, the agent ______, and on the screen you see ______."
+   > Here are the SpreeAir API docs: ______. Fill in `realAirline` in lib/server/spreeair-client.ts to match them:
+   > paths, login header, and the fields in toBooking and toFlight. Leave part 2 of the file alone. If the API
+   > cannot do one of the six functions, tell me and choose a safe fallback. Try reading calls first, and ask me
+   > before anything that changes data. Then run typecheck and lint.
 
-**2. Give it to Claude Code.** Run `claude` in this folder and paste:
+3. Restart `./run.sh dev` and make one call with a passenger from their system. Every request shows up in the
+   terminal as `[airline] ...`. The small text "Simulated airline data" disappears from the card.
 
-> Read CLAUDE.md, lib/scenarios.ts and lib/server/tools.ts. Our Deepslate challenge is: "______".
-> Our idea is: "When ______ calls, the agent ______, and on the screen you see ______."
-> Add one new scenario for it as the first in the list, with at most 5 fields, at most 2 new tools
-> that use invented data, and a practice script. Then run typecheck, lint and smoke, and fix what fails.
+**If the API is late or broken,** leave `SPREEAIR_API_URL` empty. The invented airline keeps working. Say in the
+demo that the data is simulated.
 
-**3. Call it.** Note what it gets wrong, and change the `objective` and `rules` lines. Short rules work
-best. Do this five times. A well-behaved agent beats ten features.
+**If the new model does not connect:** error 403 means your account is not allowed yet, 404 means the name is wrong.
+Try **Organization → Basic Data → Experiments** in the dashboard, then ask them. Calls on preview models are stored
+and used for training [3], so do not say real personal data.
 
-**4. Then add one special thing** that makes people look up. Some ideas, all guesses until you hear the challenge:
+**To show off the speed:** the app waits 600 ms before answering, so people can spell in peace. Set
+`DEEPSLATE_PAUSE_MS=400` for faster answers, and check that it still lets you finish a booking reference.
 
-| Idea | Why it is good | Already in the repo |
-|---|---|---|
-| The agent gets a German name and address exactly right: code compares the street with a list, and the agent asks for the spelling if nothing or more than one street fits | It is the problem they are spending money on | No. One new tool and a short list of streets. Deepslate does not tell you how sure it is about a word, so your code must decide |
-| The agent does real work during the call, and you see it happen | Shows action, not just talk | Yes |
-| It notices a wrong number and asks again | A real problem on the phone | Yes, try the energy agent |
-| A supervisor whispers to the AI during the call | Easy to understand and nice to watch | Yes |
-| An AI that plays difficult callers to test the agent | Every voice company needs testing | Only a start: the `test_callers` task writes the callers |
-| A view of all calls: what failed, what to fix | Useful for the manager who buys it | Partly, the Calls page |
+## 19:45: the wildcard
+
+Stay calm, this is prepared. Read it twice. Then paste this into Claude Code:
+
+> The brief changed: "______". Read lib/spreeair-policy.ts, the SPREEAIR scenario in lib/scenarios.ts and
+> lib/server/spreeair-client.ts. Tell me in three sentences what you would change. Put rules into
+> lib/spreeair-policy.ts where possible. After I say yes, do it, run typecheck, lint and smoke, and give me three
+> sentences to say on the phone to test it.
+
+These are guesses, but they show where each change goes:
+
+| If they say... | Change |
+|---|---|
+| Trains are on strike too | `trainVouchers: false`. Tested: the agent stops offering trains and opens a ticket |
+| No flights today | `rebookFlights: false` |
+| Vouchers are limited, or worth less | `trainVoucherEur`, `trainCities` |
+| A new group needs special care (families, VIPs) | `handOff`, or `ASK_A_HUMAN` for things only the caller can tell you |
+| There is now a hotel or a bus | Ask Claude Code to copy `issue_train_voucher` |
+| The airline system becomes slow or fails | Already handled: the agent says so and does not invent an answer |
+
+Save a working version before you start: `git add -A && git commit -m "before wildcard"`.
 
 ## The evening
 
 | Time | What you do |
 |---|---|
-| 17:00 | Arrive on time. Join the wifi, run `./run.sh deepslate:check`. Then close the laptop and talk to people |
-| 18:00 | Listen to the challenge. Write it down in one sentence. Form a team |
-| 19:00 | 15 minutes, no code. Finish the sentence above. Ask a Deepslate person: "Would this be useful?" |
-| 19:15 | Split up: one on the agent, one on the screen, one on the story |
-| 20:15 | **One full call must work, even if it is ugly.** If not, cut features |
-| 20:45 | Let a Deepslate person call it. Change one thing they say |
-| 21:15 | **Stop adding features.** Fix and tidy |
-| 21:25 | Record a good call as your safety net: `Cmd + Shift + 5`, Options, choose your microphone. Use the speakers, so the recording hears the agent |
-| 21:30 | Practise out loud twice, with a timer |
-| 21:45 | Present |
+| 17:00 | Arrive. Join the wifi, run `./run.sh deepslate:check`. Then close the laptop and talk to people |
+| 18:00 | Kickoff and access. Connect the airline (above) |
+| 18:45 | **One full call with the real airline must work.** If not, go on with the simulated one |
+| 19:00 | Five test calls. Fix what sounds wrong, in `rules` in `lib/scenarios.ts`. Let a Deepslate person call it |
+| 19:45 | The wildcard (above) |
+| 20:45 | **Stop adding features.** Fix and tidy. Optional: delete the three old example agents from `SCENARIOS` |
+| 21:00 | Record a good call as your safety net: `Cmd + Shift + 5`, Options, choose your microphone. Use the speakers |
+| 21:10 | Practise the demo out loud twice, with a timer |
+| 21:30 | Demo, 3 minutes |
 
-**Say early that you brought a starter.** "I prepared a template for voice agents. Tonight we built X on
-top." Ask the organisers if that is fine. It is honest, and being prepared looks good.
+**Say that you prepared.** "You sent the challenge on Tuesday, so I came with a first version. Tonight I
+connected your airline system and the wildcard." Ask at 18:00 if that is fine. It is honest, and it looks good.
 
-**Teammates need access.** The repo is private: on GitHub, open Settings, then Collaborators, and add
-them. Each person needs their own `./setup.sh` and their own `.env.local`.
+**If you work in a team:** the repo is private. On GitHub, open Settings, then Collaborators, and add them. Each
+person needs `./setup.sh` and their own `.env.local`.
 
 ## What to say
 
-**About you (20 seconds).** Fill this in tonight and say it out loud three times:
+**About you (20 seconds).** Fill this in on the way and say it out loud three times:
 
 > Hi, I'm Karim. I build ______. Most recently I made ______, which ______.
-> I'm looking for a ______ role. I called your demo line yesterday and noticed ______.
+> I'm looking for a ______ role. I called your demo line today and noticed ______.
 
 **To a team:** "I have a Deepslate phone agent running already. I can take the agent part and have our
 idea talking in 20 minutes. Who knows the problem best, and who wants to present?"
 
-**The demo (2 minutes):**
+**The demo (3 minutes).** They want to see one live call, the airline system in use, and a clear next step.
 
-1. *Problem, 15 s:* "When ______ calls today, ______ happens." Get a real fact from a Deepslate person
-   during the evening. Never invent a number.
-2. *Live call, 75 s:* one caller, one story. Stay quiet while the agent talks. Point at the screen when it
-   does something.
-3. *How, 15 s:* "Deepslate listens and speaks. Our code does the checking, so the AI never makes up a number."
-4. *Next, 15 s:* "With one more week we would ______."
+1. *Problem, 20 s:* "It is strike day at BER. Hundreds of people call at once, and nobody picks up. Nora does."
+2. *Live call, 90 s:* this one shows a new flight **and** a human in one call. Tested:
+   - "Hi, Emma Carter, K L 4 2 X R. Just give me the first flight tomorrow morning."
+   - "Yes, book it." Point at the card: it changes while she talks.
+   - "And I want my money back for the hotel tonight." Nora does not promise money. She opens a ticket.
+3. *Wildcard, 30 s:* "At 19:45 you changed ______. This is what we did." Show it in one sentence of a call.
+4. *How, 25 s:* "Names are matched by sound, so Maier, Meyer and Mayr all work. And the rules are in code, so nobody
+   can talk Nora into a flight for a child travelling alone."
+5. *Next, 15 s:* "With one more week I would ______."
 
-If something is simulated, say so. The customers are invented, and the handover to a human is only simulated.
+With the real airline, use a passenger from their system instead of Emma.
+
+If something is simulated, say so. In the simulated airline, all passengers, flights and codes are invented.
 
 **Sound on stage:** people must hear the agent, so you cannot use headphones. Test with the speakers at
-21:15. If the agent starts interrupting itself, press **mute** while it talks.
+21:00. If the agent starts interrupting itself, press **mute** while it talks.
 
 **If they ask how it works** (learn this one, it is an interview question):
 
 > The browser sends my voice to a small server on my laptop. That server keeps the secret key and is
 > connected to Deepslate. Deepslate understands the voice and answers with voice. When it needs something,
-> for example a free appointment, it asks our code. Our code does it and sends the result back, and the
-> screen updates at the same moment.
+> for example a free seat, it asks our code. Our code checks the rules, asks the airline system and sends the
+> result back, and the screen updates at the same moment.
 
-The small server is `scripts/deepslate-bridge.mjs`. Read it once tonight. If they ask, say openly that you built
+The small server is `scripts/deepslate-bridge.mjs`. Read it once before you leave. If they ask, say openly that you built
 this with Claude Code.
 
 ## Turning it into a job
 
-- **Open jobs at Deepslate** on 15 December. [4] Read the one closest to you tonight.
+- **Open jobs at Deepslate** on 15 December. [4] Read the one closest to you on the way.
 
   | Job | Where | Pay | German |
   |---|---|---|---|

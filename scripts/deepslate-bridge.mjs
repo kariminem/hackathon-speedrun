@@ -65,6 +65,9 @@ function readForm(fields, text) {
   return values;
 }
 
+/** Invented data starts fresh for every call, so you can rehearse the same demo again and again. */
+const freshCall = () => fetch(`${APP_URL}/api/tools`, { method: "DELETE" }).catch(() => {});
+
 async function callTool(name, input) {
   const res = await fetch(`${APP_URL}/api/tools`, {
     method: "POST",
@@ -114,17 +117,19 @@ wss.on("connection", (browser) => {
   // knows by now, and fill in the form from that. It does not disturb the conversation.
   let fields = [];
   let form = {};
+  const certain = new Set(); // filled in by a tool, so the AI is not asked about them any more
   let callerSpoke = false;
   let formBusy = false;
   function fillForm() {
-    if (!live || !session || formBusy || !callerSpoke || !fields.length) return;
+    const open = fields.filter((f) => !certain.has(f.key));
+    if (!live || !session || formBusy || !callerSpoke || !open.length) return;
     callerSpoke = false;
     formBusy = true;
-    void session.sendConversationQuery(FORM_QUERY, FORM_PROMPT, formInstructions(fields, form));
+    void session.sendConversationQuery(FORM_QUERY, FORM_PROMPT, formInstructions(open, form));
   }
 
   async function start(scenarioId) {
-    const { scenarios } = await loadScenarios();
+    const [{ scenarios }] = await Promise.all([loadScenarios(), freshCall()]);
     const s = scenarios.find((x) => x.id === scenarioId) ?? scenarios[0];
     prompt = s.prompt;
     fields = s.fields;
@@ -149,7 +154,11 @@ wss.on("connection", (browser) => {
         systemPrompt: prompt,
         ...(mock ? { wsUrl: mock.url } : { model: env("DEEPSLATE_MODEL") }),
       },
-      { ttsConfig: voice ? { provider: "hosted", voiceId: voice.id, mode: HostedTtsMode.LOW_LATENCY } : undefined },
+      {
+        // How long a caller may pause before the agent answers. People spell references with pauses.
+        vadConfig: { stopDurationMs: Number(env("DEEPSLATE_PAUSE_MS") ?? 600) },
+        ttsConfig: voice ? { provider: "hosted", voiceId: voice.id, mode: HostedTtsMode.LOW_LATENCY } : undefined,
+      },
     );
 
     session.on("sessionInitialized", () =>
@@ -170,7 +179,10 @@ wss.on("connection", (browser) => {
     session.on("conversationQueryResult", (id, text) => {
       if (id !== FORM_QUERY) return emit({ type: "query_result", id, text });
       formBusy = false;
-      const values = readForm(fields, text);
+      const values = readForm(
+        fields.filter((f) => !certain.has(f.key)),
+        text,
+      );
       form = { ...form, ...values };
       if (Object.keys(values).length) emit({ type: "details", values });
     });
@@ -180,8 +192,16 @@ wss.on("connection", (browser) => {
       emit({ type: "tool_call", id, name, title, input });
       const t0 = Date.now();
       // Every tool call needs an answer, or the agent goes silent.
-      const result = await callTool(name, input).catch((err) => ({ error: err.message }));
-      emit({ type: "tool_result", id, name, ms: Date.now() - t0, result });
+      const answer = (await callTool(name, input).catch((err) => ({ error: err.message }))) ?? {};
+      // A tool can add `screen: { details, trip }`. It goes to the page only, not to the agent.
+      const { screen, ...result } = answer;
+      if (screen?.details) {
+        const values = Object.fromEntries(Object.entries(screen.details).filter(([, v]) => v));
+        for (const key of Object.keys(values)) certain.add(key);
+        form = { ...form, ...values };
+        emit({ type: "details", values });
+      }
+      emit({ type: "tool_result", id, name, ms: Date.now() - t0, result, trip: screen?.trip });
       await session?.sendToolResponse(id, result);
     });
     session.on("error", (category, message, traceId) => {

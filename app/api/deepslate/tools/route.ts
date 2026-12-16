@@ -18,7 +18,8 @@ export async function POST(req: Request) {
   const { name, parameters } = parsed.data;
   if (!TOOLS_BY_NAME.has(name)) return Response.json({ error: `Unknown tool: ${name}` });
   try {
-    return Response.json(await runTool(name, parameters));
+    const { screen: _screen, ...result } = (await runTool(name, parameters)) as Record<string, unknown>;
+    return Response.json(result);
   } catch (err) {
     const error =
       err instanceof z.ZodError

@@ -7,6 +7,7 @@ import {
   MicOff,
   Phone,
   PhoneOff,
+  Plane,
   RotateCcw,
   Send,
   ShieldCheck,
@@ -27,9 +28,16 @@ import { fmtDuration, fmtMs } from "@/lib/format";
 import { SCENARIOS, type Scenario } from "@/lib/scenarios";
 import { cn } from "@/lib/utils";
 import { Actions, Details, Summary, Transcript } from "./call-parts";
+import { TripCard } from "./trip-card";
 import { useCall, visibleTranscript } from "./use-call";
 
-const ICONS: Record<string, typeof Phone> = { insurance: ShieldCheck, energy: Zap, booking: CalendarCheck };
+const ICONS: Record<string, typeof Phone> = {
+  spreeair: Plane,
+  "spreeair-de": Plane,
+  insurance: ShieldCheck,
+  energy: Zap,
+  booking: CalendarCheck,
+};
 
 export function CallConsole() {
   const [id, setId] = useState(SCENARIOS[0].id);
@@ -37,7 +45,7 @@ export function CallConsole() {
   const scenario = SCENARIOS.find((s) => s.id === id) ?? SCENARIOS[0];
   return (
     <>
-      <div className="grid gap-3 sm:grid-cols-3" role="radiogroup" aria-label="Scenario">
+      <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-5" role="radiogroup" aria-label="Scenario">
         {SCENARIOS.map((s) => {
           const Icon = ICONS[s.id] ?? Phone;
           return (
@@ -79,6 +87,7 @@ function Call({ scenario, onBusy }: { scenario: Scenario; onBusy: (busy: boolean
   const lines = visibleTranscript(state);
   const actions = state.tools.filter((t) => t.name !== "save_detail").map((t) => ({ key: t.id, ...t }));
   const typical = median(state.responseMs);
+  const hasTrip = scenario.tools.includes("lookup_booking");
   const missing = scenario.fields.filter((f) => !state.details[f.key]).length;
 
   return (
@@ -119,6 +128,7 @@ function Call({ scenario, onBusy }: { scenario: Scenario; onBusy: (busy: boolean
             <AlertDescription>{state.micError}</AlertDescription>
           </Alert>
         )}
+        {hasTrip && <TripCard trip={state.trip} />}
         {(state.status === "ending" || state.status === "ended") && (state.status === "ending" || state.summary) && (
           <Card>
             <CardHeader>
@@ -147,7 +157,7 @@ function Call({ scenario, onBusy }: { scenario: Scenario; onBusy: (busy: boolean
             </CardContent>
           </Card>
         )}
-        <Card className="h-[min(620px,70svh)] min-h-[420px]">
+        <Card className={cn(hasTrip ? "h-[min(520px,56svh)] min-h-[360px]" : "h-[min(620px,70svh)] min-h-[420px]")}>
           <CardHeader>
             <CardTitle className="text-base">Conversation</CardTitle>
             <CardDescription>{scenario.company} (invented company)</CardDescription>

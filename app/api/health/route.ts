@@ -1,3 +1,4 @@
+import { usingRealAirline } from "@/lib/server/spreeair-client";
 import { available, env, modelFor, resolveProvider, ttsAvailable } from "@/lib/server/env";
 
 /**
@@ -20,6 +21,7 @@ export function GET() {
   return Response.json({
     ok: true,
     deepslate: { live: missing.length === 0 && e.aiProvider !== "mock", missing },
+    airline: usingRealAirline ? "SPREEAIR_API_URL" : "simulated",
     defaultProvider,
     defaultModel: modelFor(defaultProvider),
     providers: {

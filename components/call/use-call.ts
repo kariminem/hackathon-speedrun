@@ -4,6 +4,7 @@ import { useCallback, useEffect, useReducer, useRef } from "react";
 import { useSpeak } from "@/hooks/use-speak";
 import type { CallRecord } from "@/lib/calls";
 import { PcmPlayer, startMicPcm, type MicPcmHandle } from "@/lib/realtime-audio";
+import type { Trip } from "@/lib/trip";
 import { parseSummary, SUMMARY_INSTRUCTIONS, SUMMARY_PROMPT, type CallSummary, type Scenario } from "@/lib/scenarios";
 
 /**
@@ -44,6 +45,7 @@ export type CallState = {
   transcript: TranscriptItem[];
   tools: ToolItem[];
   details: Record<string, string>; // field key -> value
+  trip: Trip | null; // the passenger card, only for SpreeAir
   responseMs: number[];
   summary: CallSummary | null;
   error: string | null;
@@ -60,6 +62,7 @@ const EMPTY: CallState = {
   transcript: [],
   tools: [],
   details: {},
+  trip: null,
   responseMs: [],
   summary: null,
   error: null,
@@ -74,7 +77,7 @@ type Action =
   | { type: "interrupted" }
   | { type: "tool_call"; tool: ToolItem }
   | { type: "details"; values: Record<string, string> }
-  | { type: "tool_result"; id: string; result: unknown; ms: number }
+  | { type: "tool_result"; id: string; result: unknown; ms: number; trip?: Trip }
   | { type: "response_ms"; ms: number }
   | { type: "mic_error"; message: string }
   | { type: "ending" }
@@ -119,14 +122,18 @@ function reducer(s: CallState, a: Action): CallState {
       const { name, input } = a.tool;
       const details =
         name === "save_detail" && input.field
-          ? { ...s.details, [String(input.field).trim().toLowerCase()]: String(input.value ?? "") }
+          ? { ...s.details, [String(input.field).trim()]: String(input.value ?? "") }
           : s.details;
       return { ...s, details, tools: [...s.tools, a.tool] };
     }
     case "details":
       return { ...s, details: { ...s.details, ...a.values } };
     case "tool_result":
-      return { ...s, tools: s.tools.map((t) => (t.id === a.id ? { ...t, result: a.result, ms: a.ms } : t)) };
+      return {
+        ...s,
+        trip: a.trip ?? s.trip,
+        tools: s.tools.map((t) => (t.id === a.id ? { ...t, result: a.result, ms: a.ms } : t)),
+      };
     case "response_ms":
       return { ...s, responseMs: [...s.responseMs, a.ms] };
     case "mic_error":
@@ -268,7 +275,13 @@ export function useCall(scenario: Scenario) {
       case "details":
         return dispatch({ type: "details", values: e.values as Record<string, string> });
       case "tool_result":
-        return dispatch({ type: "tool_result", id: String(e.id), result: e.result, ms: Number(e.ms) });
+        return dispatch({
+          type: "tool_result",
+          id: String(e.id),
+          result: e.result,
+          ms: Number(e.ms),
+          trip: e.trip as Trip | undefined,
+        });
       case "query_result":
         queryAnswer.current?.(text);
         queryAnswer.current = null;

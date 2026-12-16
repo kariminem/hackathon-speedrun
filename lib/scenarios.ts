@@ -11,6 +11,8 @@
  * https://docs.deepslate.eu/prompt-engineering/system-prompt
  */
 
+import { ASK_A_HUMAN, SITUATION } from "@/lib/spreeair-policy";
+
 export type Field = { key: string; label: string };
 
 /** Practice mode: what the caller says, what the agent does, what it answers.
@@ -49,7 +51,127 @@ export type Scenario = {
   sampleSummary: CallSummary; // practice mode only
 };
 
+/** The hackathon challenge. The rules for flights, vouchers and hand-offs are in lib/spreeair-policy.ts. */
+const SPREEAIR: Scenario = {
+  id: "spreeair",
+  title: "SpreeAir strike hotline",
+  description: "Finds the booking, then a new flight, a train voucher or a human.",
+  company: "SpreeAir",
+  agentName: "Nora",
+  language: "en",
+  role: "You answer the SpreeAir hotline on a strike day in Berlin. Callers are stranded, tired and worried. You get each of them to one clear next step.",
+  objective: [
+    "Ask for the booking reference and the name. Then call lookup_booking. If the caller has no reference, look up the name alone.",
+    "Say the passenger's name and destination back in one short sentence, so the caller knows you found the right trip.",
+    "Every tool result has a 'next' line. Do what it says.",
+    "Offer a flight first. If no flight fits, or the caller prefers the train, offer the train voucher.",
+    "Book a flight or issue a voucher only after the caller clearly said yes to exactly that.",
+    "Before you say goodbye, repeat the one thing the caller has to do next.",
+  ],
+  rules: [
+    "Show that you understand in a few words, once. Then solve the problem. Do not keep apologising.",
+    "Flight numbers, times, voucher codes and ticket numbers only come from tools. Never make one up.",
+    "Do not add advice that no tool gave you, for example when to be at the airport or where to use a voucher.",
+    "If the caller is still spelling a reference, wait until you have all six letters and digits.",
+    "Say codes slowly, one letter or digit at a time. If a letter is unclear, ask for a word, like K as in kilo.",
+    "Some names sound the same, like Maier and Meyer. If you are not sure, ask how it is spelled.",
+    "Say flight times the way people speak, like tomorrow at ten past seven in the morning.",
+    `Do not decide these yourself, hand them over with hand_off_to_human: ${ASK_A_HUMAN.join("; ")}.`,
+  ],
+  knowledge: SITUATION.map((line) => `- ${line}`).join("\n"),
+  greeting:
+    "SpreeAir, hello. This is Nora, an AI assistant. I know about the strike, and I'll help you get moving. What is your booking reference, and your name?",
+  fields: [
+    { key: "passengerName", label: "Passenger" },
+    { key: "bookingReference", label: "Booking reference" },
+    { key: "destination", label: "Destination" },
+    { key: "resolutionType", label: "Resolution" },
+    { key: "nextStepDetails", label: "Next step" },
+  ],
+  tools: ["lookup_booking", "search_flights", "rebook_flight", "issue_train_voucher", "hand_off_to_human"],
+  tryThis: [
+    "New flight: Emma Carter, K L 4 2 X R, London",
+    "Train voucher: Daniel Fischer, F W 5 8 Z T, two people to Munich",
+    "Human: my daughter Mia Hoffmann flies alone, H A 6 3 T U",
+    'Same sound: only say "Sofia Klein", there are two',
+  ],
+  script: [
+    {
+      user: "Hi, my flight to London was cancelled. I'm Emma Carter, reference K L four two X R.",
+      tools: [
+        { name: "lookup_booking", input: { booking_reference: "KL42XR", passenger_name: "Emma Carter" } },
+        { name: "search_flights", input: { booking_reference: "KL42XR" } },
+      ],
+      reply:
+        "I found you, {{lookup_booking.passenger}}, flying to {{lookup_booking.destination}}. I can get you on a flight tomorrow at ten past seven in the morning, or at twenty to four in the afternoon. Which one is better?",
+    },
+    {
+      user: "The morning one, please.",
+      tools: [
+        {
+          name: "rebook_flight",
+          input: { booking_reference: "KL42XR", flight_number: "{{search_flights.first}}" },
+        },
+      ],
+      reply:
+        "Done. You are on flight {{rebook_flight.flight_number}} from {{rebook_flight.from}}, tomorrow at ten past seven in the morning. Your booking reference stays the same. Anything else?",
+    },
+    { user: "No, that's great. Thank you!", reply: "You're welcome, Emma. Have a good flight tomorrow!" },
+  ],
+  sampleSummary: {
+    summary:
+      "Emma Carter's flight to London was cancelled because of the strike. She was rebooked to tomorrow morning at 07:10.",
+    topic: "Rebooked flight",
+    mood: "positive",
+    resolved: true,
+    next_steps: [],
+  },
+};
+
+/** The same agent on a German line: a German voice and greeting. Everything else is shared. */
+const SPREEAIR_DE: Scenario = {
+  ...SPREEAIR,
+  id: "spreeair-de",
+  title: "SpreeAir in German",
+  description: "The same agent with a German voice.",
+  language: "de",
+  greeting:
+    "SpreeAir, guten Tag. Hier ist Nora, ein KI-Assistent. Ich weiß vom Streik und helfe Ihnen weiter. Wie ist Ihre Buchungsnummer, und Ihr Name?",
+  tryThis: [
+    "Flug oder Zug: Katharina Maier, G R 7 1 Q D, nach Wien",
+    "Bahngutschein: Daniel Fischer, F W 5 8 Z T, nach München",
+    "Mensch: Meine Tochter Mia Hoffmann fliegt allein, H A 6 3 T U",
+    "Switch to English in the middle.",
+  ],
+  script: [
+    {
+      user: "Guten Tag, Katharina Maier. Mein Flug nach Wien ist ausgefallen. Die Nummer ist G R sieben eins Q D.",
+      tools: [
+        { name: "lookup_booking", input: { booking_reference: "GR71QD", passenger_name: "Katharina Meyer" } },
+        { name: "search_flights", input: { booking_reference: "GR71QD" } },
+      ],
+      reply:
+        "Ich habe Sie gefunden, Frau Maier. Morgen um fünf nach zwölf gibt es einen Flug ab Berlin. Oder möchten Sie lieber mit dem Zug fahren?",
+    },
+    {
+      user: "Dann lieber den Zug.",
+      tools: [{ name: "issue_train_voucher", input: { booking_reference: "GR71QD" } }],
+      reply:
+        "Gerne. Ihr Gutschein hat den Code {{issue_train_voucher.voucher_code}} und gilt heute und morgen. Kann ich sonst noch etwas tun?",
+    },
+  ],
+  sampleSummary: {
+    summary: "Katharina Maier's flight to Vienna was cancelled because of the strike. She chose a train voucher.",
+    topic: "Train voucher",
+    mood: "positive",
+    resolved: true,
+    next_steps: [],
+  },
+};
+
 export const SCENARIOS: Scenario[] = [
+  SPREEAIR,
+  SPREEAIR_DE,
   {
     id: "insurance",
     title: "Insurance claim",
@@ -274,7 +396,6 @@ const SHARED_RULES = [
   "Never invent facts, prices or numbers. Use a tool, or say that you do not know.",
   "If you did not understand something, ask. Repeat numbers back before you use them.",
   "If asked, say openly that you are an AI.",
-  "Use transfer_to_human when the caller asks for a person, is very upset, or you failed twice.",
 ];
 
 const STYLE = [
@@ -283,7 +404,17 @@ const STYLE = [
   "Say digits of customer, case and phone numbers one by one.",
 ];
 
+const handOffRule = (tools: string[]) => {
+  const tool = tools.find((t) => t.endsWith("_to_human"));
+  return tool ? [`Use ${tool} when the caller asks for a person, is very upset, or you failed twice.`] : [];
+};
+
 const bullets = (items: string[]) => items.map((i) => `- ${i}`).join("\n");
+
+const saveDetails = (s: Scenario) =>
+  `# Saving details\nAs soon as you learn one of these details, call save_detail. Do not mention that you are saving it.\n${bullets(
+    s.fields.map((f) => `${f.key}: ${f.label}`),
+  )}`;
 
 /** The full system prompt sent to Deepslate. */
 export function buildPrompt(s: Scenario, now = new Date()): string {
@@ -292,10 +423,8 @@ export function buildPrompt(s: Scenario, now = new Date()): string {
     `# Role\nYour name is ${s.agentName}. ${s.role} Today is ${today}.`,
     `You already greeted the caller with: "${s.greeting}" Do not greet them again.`,
     `# Objective\n${bullets(s.objective)}`,
-    `# Saving details\nAs soon as you learn one of these details, call save_detail. Do not mention that you are saving it.\n${bullets(
-      s.fields.map((f) => `${f.key}: ${f.label}`),
-    )}`,
-    `# Rules\n${bullets([...SHARED_RULES, ...(s.rules ?? [])])}`,
+    ...(s.tools.includes("save_detail") ? [saveDetails(s)] : []),
+    `# Rules\n${bullets([...SHARED_RULES, ...handOffRule(s.tools), ...(s.rules ?? [])])}`,
     `# Style\n${bullets(STYLE)}`,
     `# Tone\n- Start in ${s.language === "de" ? "German" : "English"}. If the caller switches language, switch with them.\n- Warm, calm and quick.`,
     ...(s.knowledge ? [`# Knowledge\n${s.knowledge}`] : []),

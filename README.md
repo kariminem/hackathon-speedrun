@@ -4,6 +4,10 @@ Live AI phone agents on [Deepslate](https://deepslate.eu), in the browser. The a
 up, fills in a form while you speak, and writes a summary when the call ends. Without keys it runs in
 practice mode, which plays a script.
 
+The main agent is the **SpreeAir strike hotline** ("Strike Day at BER"): it finds a stranded passenger, rebooks
+the flight, issues a train voucher, or hands over to a human. English and German. Without `SPREEAIR_API_URL` it
+uses an invented airline.
+
 **Going to the hackathon? Read [TOMORROW.md](TOMORROW.md) first.**
 
 ## Quickstart (macOS, Linux, WSL)
@@ -36,6 +40,8 @@ pages opened on your own machine, so run the Live call page on localhost.
 
 | To change | Edit |
 |---|---|
+| SpreeAir's rules | `lib/spreeair-policy.ts` |
+| The airline system, real and simulated | `lib/server/spreeair-client.ts`, `lib/server/spreeair-simulator.ts` |
 | Who the agent is, what it asks, its rules | `lib/scenarios.ts`. One object is one agent |
 | What it can do during a call | `lib/server/tools.ts`, then add the name to a scenario's `tools` |
 | Invented customers, free times, facts | `lib/demo-data.ts`, `lib/knowledge-base.ts` |
@@ -64,7 +70,7 @@ you are done. The Deepslate webhooks are protected by `WEBHOOK_TOKEN`, which `de
 | Route | What it does |
 |---|---|
 | `GET /api/scenarios` | All agents with their full prompt and tool definitions |
-| `GET`, `POST /api/tools` | List the tools, or run one: `{ name, input }` |
+| `GET`, `POST`, `DELETE /api/tools` | List the tools, or run one: `{ name, input }`. `DELETE` resets the simulated airline |
 | `GET`, `POST`, `DELETE /api/calls` | The call log. `?samples=1` adds labelled examples, `DELETE ?id=` removes one |
 | `POST /api/deepslate/tools` | Tool webhook for agents on Deepslate's platform |
 | `POST /api/deepslate/events` | Receives `call_concluded` and adds the call to the log |

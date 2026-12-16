@@ -1,6 +1,13 @@
 import { z } from "zod";
 import { CUSTOMERS, SLOTS } from "@/lib/demo-data";
 import { searchKnowledgeBase } from "@/lib/knowledge-base";
+import {
+  escalateToHuman,
+  issueTrainVoucher,
+  lookupPassengerBooking,
+  rebookFlight,
+  searchFlights,
+} from "@/lib/server/spreeair-client";
 
 /**
  * Everything the voice agent can DO during a call. To add an ability:
@@ -36,7 +43,69 @@ const findCustomer = (number: string) => CUSTOMERS.find((c) => c.number === digi
 const WEEKDAYS = ["monday", "tuesday", "wednesday", "thursday", "friday"] as const;
 const freeSlots = (day: string) => (SLOTS[day] ?? []).filter((s) => !isBooked(`${day} ${s.time}`));
 
+/** If the airline system is down or slow, the agent must say so instead of inventing an answer. */
+const airline = async <T>(work: Promise<T>) =>
+  work.catch((err: unknown) => {
+    console.error("[airline]", err);
+    return {
+      error: "The airline system is not answering.",
+      next: "Tell the caller, and try once more. If it fails again, call hand_off_to_human or promise a call back.",
+    };
+  });
+const bookingReference = z.string().describe("Six letters and digits without spaces, for example AB12CD");
+
 export const CALL_TOOLS = [
+  tool({
+    name: "lookup_booking",
+    title: "Found the booking",
+    description:
+      "Find a stranded passenger. Use it as soon as you have the booking reference or the name. Both together are best.",
+    schema: z.object({
+      booking_reference: bookingReference.nullable(),
+      passenger_name: z.string().nullable().describe("The name as you heard it"),
+    }),
+    run: ({ booking_reference, passenger_name }) =>
+      airline(lookupPassengerBooking({ reference: booking_reference, name: passenger_name })),
+  }),
+  tool({
+    name: "search_flights",
+    title: "Searched replacement flights",
+    description: "Find replacement flights with enough free seats. This does not book anything.",
+    schema: z.object({ booking_reference: bookingReference }),
+    run: ({ booking_reference }) => airline(searchFlights(booking_reference)),
+  }),
+  tool({
+    name: "rebook_flight",
+    title: "Rebooked the flight",
+    description: "Book one of the flights from search_flights. Only after the caller clearly said yes to it.",
+    schema: z.object({
+      booking_reference: bookingReference,
+      flight_number: z.string().describe("Exactly as search_flights returned it"),
+    }),
+    run: ({ booking_reference, flight_number }) => airline(rebookFlight(booking_reference, flight_number)),
+  }),
+  tool({
+    name: "issue_train_voucher",
+    title: "Issued a train voucher",
+    description:
+      "Give the passenger a train voucher to their destination. Use it when no flight fits or the caller prefers the train, and only after a clear yes.",
+    schema: z.object({ booking_reference: bookingReference }),
+    run: ({ booking_reference }) => airline(issueTrainVoucher(booking_reference)),
+  }),
+  tool({
+    name: "hand_off_to_human",
+    title: "Handed over to a person",
+    description: "Open a ticket for a human colleague, who calls the passenger back with all the details.",
+    schema: z.object({
+      booking_reference: bookingReference.nullable(),
+      passenger_name: z.string().nullable().describe("Who the booking is for, as you heard it"),
+      reason: z.string().describe("A few words, in English"),
+      urgent: z.boolean().describe("true for children, medical needs, or someone stuck at the airport tonight"),
+      summary: z.string().describe("Two sentences in English: what happened, what was tried, what the caller needs"),
+    }),
+    run: ({ booking_reference, passenger_name, ...rest }) =>
+      airline(escalateToHuman({ reference: booking_reference, name: passenger_name, ...rest })),
+  }),
   tool({
     name: "save_detail",
     title: "Saved a detail",

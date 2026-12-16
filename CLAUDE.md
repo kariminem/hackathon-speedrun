@@ -12,10 +12,26 @@ After a change run `./run.sh typecheck`, `./run.sh lint`, and `./run.sh smoke` (
 user to start it if it is not running). `./run.sh dev` also starts the voice bridge on port 8788; restart it
 after editing `scripts/` or `.env.local`.
 
+## The challenge: SpreeAir, "Strike Day at BER"
+
+The first two scenarios (`spreeair`, `spreeair-de`) are the hackathon entry. They share one prompt.
+
+- `lib/spreeair-policy.ts`: the rules (`POLICY`, enforced by code) and the facts the agent may say (`SITUATION`).
+  **Rule changes go here first.**
+- `lib/server/spreeair-client.ts`: part 1 `realAirline` is the only place that calls the SpreeAir API (used when
+  `SPREEAIR_API_URL` is set; its paths are guesses until the API docs arrive). Part 2 is what the agent can do.
+- `lib/server/spreeair-simulator.ts`: invented passengers and flights. Reset at the start of every call.
+- `lib/server/sounds-like.ts`: matches names by sound (Kölner Phonetik).
+- Tool results carry a `next` line that tells the agent what to do, and a `screen` part (`details`, `trip`) that the
+  bridge sends to the page only. The agent never sees `screen`.
+- Never book, issue or hand over before the caller agreed, except urgent hand-offs. Never call a changing endpoint of
+  the real airline to test something without asking the user.
+
 ## Where things go
 
 - New voice agent: add one object to `SCENARIOS` in `lib/scenarios.ts`. The first one is selected by default.
-  Its `fields` become the form on screen, and `save_detail` must stay in its `tools`.
+  Its `fields` become the form on screen, filled by `screen.details` of a tool, by
+  `save_detail`, or by a silent question after each answer.
 - New agent ability: add one `tool()` to `CALL_TOOLS` in `lib/server/tools.ts`, then its name to the
   scenario's `tools`. The live call, `/api/tools` and the Deepslate webhook all use that list.
 - Invented data: `lib/demo-data.ts` and `lib/knowledge-base.ts`.
