@@ -21,6 +21,7 @@
     "tunnel": "bash scripts/tunnel.sh",
     "deepslate:check": "node scripts/deepslate-check.mjs",
     "deepslate:assistant": "node scripts/deepslate-assistant.mjs",
+    "call:test": "node scripts/test-call.mjs",
     "clean": "rm -rf .next node_modules/.cache"
   },
   "dependencies": {

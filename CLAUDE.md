@@ -1,6 +1,7 @@
 # hackathon-speedrun
 
 @AGENTS.md
+@HANDOFF.md
 
 Live AI phone agents on Deepslate, for a hackathon where the whole build takes under three hours. Optimise for
 one call that works from start to finish, then polish. `TOMORROW.md` has the event plan and Deepslate facts.
